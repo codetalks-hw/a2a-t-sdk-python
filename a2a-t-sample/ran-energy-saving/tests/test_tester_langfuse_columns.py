@@ -54,7 +54,7 @@ def test_the_columns_map_the_metrics_document(monkeypatch: pytest.MonkeyPatch, t
     )
 
     assert note == ""
-    assert values == [1261, 630, "是", 4200, 1]
+    assert values == [1261, 630, 2035, "是", 4200, 9000, 1]
     assert calls == [
         {
             "config": _config(),
@@ -85,7 +85,7 @@ def test_missing_numbers_are_blank_not_zero(monkeypatch: pytest.MonkeyPatch, tmp
     )
 
     assert note == ""
-    assert values == [0, 0, "", "", 0]
+    assert values == [0, 0, 0, "", "", "", 0]
 
 
 def test_an_untouched_run_reports_no_negotiation(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -95,8 +95,8 @@ def test_an_untouched_run_reports_no_negotiation(monkeypatch: pytest.MonkeyPatch
         lambda *args, **kwargs: {"metrics": {"negotiation": {"rounds": 0}}},
     )
     values, __ = build_trace_columns(_config(), run_id=RUN_ID, trace_id=TRACE_ID, out_root=tmp_path)
-    assert values[2] == "否"
-    assert values[4] == 0
+    assert values[3] == "否"
+    assert values[6] == 0
 
 
 def test_no_config_skips_the_fetch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -211,7 +211,7 @@ def test_a_settled_cache_serves_the_cells_without_a_request(
         _config(), run_id=RUN_ID, trace_id=TRACE_ID, out_root=out_root
     )
 
-    assert first == second == ([1261, 630, "是", 4200, 1], "")
+    assert first == second == ([1261, 630, 2035, "是", 4200, 9000, 1], "")
     assert len(calls) == 1
 
 
