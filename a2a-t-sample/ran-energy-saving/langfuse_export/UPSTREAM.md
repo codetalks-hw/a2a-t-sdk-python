@@ -47,6 +47,19 @@ Local patches P6, P7, P9a and P9b are re-applied on top of the backport. P5 is r
 the S timings now own `negotiation.latencyMs`, so the `client:propose` fallback would
 create a second, conflicting definition.
 
+## Semantic backport from 0.12.2 (2026-11-30)
+
+`metrics._token_sums` now carries upstream `7decadc` (0.12.2, R13): the parent-wins rule covers
+`SendMessage-negotiation` as well as `SendMessage-pushNotification`, and it only applies when the
+parent observation (which must itself report usage) is named `SendMessage`. The same LLM call is
+repeated on the negotiation child with the same input/output but a different `cachedInput`
+definition, so the earlier "identical usage dict" dedupe missed it and a trace could count the
+call twice; upstream measured 658,999/5,977 → 348,911/3,333. A nested generation under any other
+parent is now counted normally.
+
+The vendored copy keeps its local `row_id` guard in the skip loop (upstream adds the id without
+one); behaviour is unchanged. `__version__` stays `0.5.1` and the file layout is unchanged.
+
 ## Sync procedure: per-file replay
 
 Do **not** replace the whole directory. A directory replace drops vendored-only
