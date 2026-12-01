@@ -637,12 +637,12 @@ const INTENT_STRUCTURE_LABELS = {
   different: "不一致",
 };
 
-function intentStructureBadge(document) {
-  if (!document || document.semantic === "unavailable") return null;
-  if (document.semantic !== "same") {
+function intentStructureBadge(intentStructure) {
+  if (!intentStructure || intentStructure.semantic === "unavailable") return null;
+  if (intentStructure.semantic !== "same") {
     return badge("failed", INTENT_STRUCTURE_LABELS.different);
   }
-  if (document.structure === "same") {
+  if (intentStructure.structure === "same") {
     return badge("passed", INTENT_STRUCTURE_LABELS.same);
   }
   return badge("waiting", INTENT_STRUCTURE_LABELS.semanticOnly);
@@ -656,14 +656,14 @@ function intentStructureCell(item) {
 }
 
 function appendIntentStructureBlock(body, item) {
-  const document = item.intentStructure;
-  const node = intentStructureBadge(document);
+  const intentStructure = item.intentStructure;
+  const node = intentStructureBadge(intentStructure);
   if (!node) return;
   const block = el("section", "diff-block");
   const head = el("div", "diff-head");
   head.append(el("strong", "", "意图结构"), node);
   block.append(head);
-  const diffs = Array.isArray(document.diffs) ? document.diffs : [];
+  const diffs = Array.isArray(intentStructure.diffs) ? intentStructure.diffs : [];
   if (!diffs.length) {
     block.append(el("p", "summary", "键集合、层级与值类型一致。"));
     body.append(block);
