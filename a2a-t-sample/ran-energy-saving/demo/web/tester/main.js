@@ -652,7 +652,9 @@ function intentStructureCell(item) {
   const node = intentStructureBadge(item.intentStructure);
   if (!node) return el("td", "metric", "—");
   node.title = "按字段结构对比：键集合、层级与值类型；语义一致但结构不同会单独标出";
-  return el("td", "", node);
+  const cell = el("td", "");
+  cell.append(node);
+  return cell;
 }
 
 function appendIntentStructureBlock(body, item) {
