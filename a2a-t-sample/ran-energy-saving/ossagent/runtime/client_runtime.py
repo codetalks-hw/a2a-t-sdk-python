@@ -691,6 +691,9 @@ class ClientRuntime:
                 # ``aclose`` ran in a different task context; the token is already unreachable.
                 pass
             self._sink_token = None
+        close_transport = getattr(self.transport, "aclose", None)
+        if callable(close_transport):
+            await close_transport()
         close_client = getattr(self.a2a_client, "close", None)
         if callable(close_client):
             await close_client()
@@ -909,6 +912,19 @@ async def build_client_runtime(
             if sdk_env is not None:
                 shutil.rmtree(sdk_env.directory, ignore_errors=True)
             raise
+
+    if config.client_adk_transport and protocol == PROTOCOL_A2A_T:
+        # The deterministic flow keeps the A2A-T protocol; RemoteA2aAgent only executes each send
+        # over the transport that already owns the wire, push registration and evidence.
+        from ossagent.runtime.transport.adk_remote import AdkRemoteA2aTransport
+
+        flow_transport = AdkRemoteA2aTransport(
+            sample_transport=flow_transport,
+            agent_card=discovered.agent_card,
+            run_id=run_id,
+            httpx_client=httpx_client,
+            timeout=config.http_timeout_seconds,
+        )
 
     try:
         manual_structurer: Any | None = None

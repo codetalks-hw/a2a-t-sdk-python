@@ -157,6 +157,9 @@ EMS_POLL_AFTER_ENV_KEY = "A2AT_SAMPLE_EMS_POLL_AFTER_SECONDS"
 EMS_STATE_POLL_ENV_KEY = "A2AT_SAMPLE_EMS_STATE_POLL_SECONDS"
 #: Whether a client run keeps polling a Task the flow left incomplete (off by default).
 LONG_TASK_TRACKING_ENV_KEY = "A2AT_SAMPLE_LONG_TASK_TRACKING"
+#: Route each client send through ADK ``RemoteA2aAgent`` while the deterministic flow keeps the
+#: A2A-T protocol. Off by default; the sample transport still owns the wire and push behaviour.
+CLIENT_ADK_TRANSPORT_ENV_KEY = "A2AT_SAMPLE_CLIENT_ADK_TRANSPORT"
 CLIENT_DB_ENV_KEY = "A2AT_SAMPLE_CLIENT_DB"
 CLIENT_MEMORY_TURNS_ENV_KEY = "A2AT_SAMPLE_CLIENT_MEMORY_TURNS"
 ADK_SESSION_RETENTION_DAYS_ENV_KEY = "A2AT_SAMPLE_ADK_SESSION_RETENTION_DAYS"
@@ -593,6 +596,9 @@ class SampleConfig:
         long_task_tracking: Whether a client run keeps polling a Task the flow left incomplete
             (``A2AT_SAMPLE_LONG_TASK_TRACKING``). Off by default: the run then ends as
             ``incomplete`` at the flow boundary instead of polling the remote agent.
+        client_adk_transport: Route each flow send through ADK ``RemoteA2aAgent`` while the
+            deterministic flow keeps the A2A-T protocol (``A2AT_SAMPLE_CLIENT_ADK_TRANSPORT``).
+            Off by default; the wrapped sample transport still owns the wire and push behaviour.
         task_poll_interval_seconds: How often the UI polls a remote Task that is still executing.
         ems_poll_after_silence: Seconds without an EMS status event before the transport hands a
             non-terminal Task to background tracking instead of waiting for its stream.
@@ -693,6 +699,7 @@ class SampleConfig:
     webhook_auth_credentials: str = ""
     http_timeout_seconds: float = DEFAULT_HTTP_TIMEOUT_SECONDS
     long_task_tracking: bool = False
+    client_adk_transport: bool = False
     task_poll_interval_seconds: float = DEFAULT_TASK_POLL_INTERVAL_SECONDS
     ems_poll_after_silence: float = DEFAULT_EMS_POLL_AFTER_SECONDS
     ems_state_poll_interval: float = DEFAULT_EMS_STATE_POLL_SECONDS
@@ -932,6 +939,7 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
         sdk_otlp_protocol=sdk_otlp_protocol,
         http_timeout_seconds=_positive_seconds(values, HTTP_TIMEOUT_ENV_KEY, DEFAULT_HTTP_TIMEOUT_SECONDS),
         long_task_tracking=_env_bool(values, LONG_TASK_TRACKING_ENV_KEY, False),
+        client_adk_transport=_env_bool(values, CLIENT_ADK_TRANSPORT_ENV_KEY, False),
         task_poll_interval_seconds=_positive_seconds(
             values, TASK_POLL_INTERVAL_ENV_KEY, DEFAULT_TASK_POLL_INTERVAL_SECONDS
         ),

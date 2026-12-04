@@ -17,6 +17,7 @@ from a2a_t.core.metadata import (
     NEGOTIATION_T_EXTENSION_URI,
     TASK_T_EXTENSION_URI,
 )
+from ossagent.runtime.discovery import ems_agent_card
 from ossagent.runtime.ems_client import (
     EmsClient,
     EmsConfig,
@@ -28,6 +29,7 @@ from ossagent.runtime.ems_client import (
     _frame_to_event,
     _sse_lock_note,
 )
+from ossagent.runtime.transport.adk_remote import AdkRemoteA2aTransport
 from shared.config import SampleConfig
 from shared.run_constants import PROTOCOL_A2A_T, PROTOCOL_PURE
 from shared.trace import trace_scope
@@ -1976,3 +1978,37 @@ def test_the_send_timeout_is_mapped_from_the_sample_config() -> None:
 
     assert ems.request_timeout == 120.0
     assert ems.send_timeout == 300.0
+
+
+async def test_the_adk_send_channel_wraps_the_vendor_webhook_transport() -> None:
+    """The real-NMS webhook path keeps push registration and the extension header."""
+    queue: asyncio.Queue[dict[str, object]] = asyncio.Queue()
+    client = _FakeWebhookClient(_task_reply("TASK_STATE_WORKING", "m-working"))
+    transport = EmsWebhookTransport(
+        client,  # ty: ignore[invalid-argument-type]
+        queue=queue,
+        push_url="http://host:9000/webhook",
+        push_token="push-token",
+        protocol=PROTOCOL_A2A_T,
+        idle_timeout=0.05,
+    )
+    adapter = AdkRemoteA2aTransport(
+        sample_transport=transport,
+        agent_card=ems_agent_card(A2A_BASE),
+        run_id="run-1",
+    )
+    request, context = _request()
+    request.message.metadata[TASK_T_EXTENSION_URI] = "rendered Task-T"
+    try:
+        events = await adapter.send(request, context)
+    finally:
+        await adapter.aclose()
+
+    assert client.payload is not None
+    assert client.payload["message"]["metadata"][TASK_T_EXTENSION_URI] == "rendered Task-T"
+    assert client.extension_header == TASK_T_URI
+    assert client.payload["configuration"]["returnImmediately"] is True
+    assert client.payload["configuration"]["taskPushNotificationConfig"]["url"] == (
+        "http://host:9000/webhook"
+    )
+    assert events

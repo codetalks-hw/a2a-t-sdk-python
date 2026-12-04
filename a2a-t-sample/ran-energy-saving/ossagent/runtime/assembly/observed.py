@@ -54,4 +54,23 @@ class _SdkObservedTransport:
         ):
             return await self._transport.send(request, call_context)
 
+    def set_event_sink(self, event_sink: Any | None) -> None:
+        """Forward the live sink; the wrapper only decorates ``send``."""
+        setter = getattr(self._transport, "set_event_sink", None)
+        if callable(setter):
+            setter(event_sink)
+
+    async def cancel(self, task_id: str, call_context: ClientCallContext | None = None) -> None:
+        """Forward cancellation to the wrapped transport."""
+        cancel = getattr(self._transport, "cancel", None)
+        if not callable(cancel):
+            raise AttributeError("The wrapped transport cannot cancel a Task")
+        await cancel(task_id, call_context)
+
+    async def aclose(self) -> None:
+        """Forward closure to the wrapped transport."""
+        close = getattr(self._transport, "aclose", None)
+        if callable(close):
+            await close()
+
 

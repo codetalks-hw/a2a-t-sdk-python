@@ -55,6 +55,7 @@ from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from shared.config import (
+    CLIENT_ADK_TRANSPORT_ENV_KEY,
     PURE_HOP_EMS,
     PURE_HOP_ENV_KEY,
     PURE_MESSAGE_MODE_ENV_KEY,
@@ -400,6 +401,7 @@ def _write_run_env(
     intent_mode: str | None = None,
     pure_message_mode: str | None = None,
     pure_hop: str | None = None,
+    client_adk_transport: bool | None = None,
     extra: dict[str, str] | None = None,
 ) -> Path:
     """Write the per-run ``.env`` and return its path."""
@@ -437,6 +439,8 @@ def _write_run_env(
         values[PURE_MESSAGE_MODE_ENV_KEY] = pure_message_mode
     if pure_hop:
         values[PURE_HOP_ENV_KEY] = pure_hop
+    if client_adk_transport is not None:
+        values[CLIENT_ADK_TRANSPORT_ENV_KEY] = "1" if client_adk_transport else "0"
     if extra:
         values.update(extra)
     for key in _TLS_PATH_KEYS:
@@ -1065,6 +1069,14 @@ def _build_parser(
             "A2AT_SAMPLE_INTENT_MODE) or raw (send the operator text directly)"
         ),
     )
+    parser.add_argument(
+        "--adk-transport",
+        action="store_true",
+        help=(
+            "route each A2A-T send through ADK RemoteA2aAgent "
+            "(A2AT_SAMPLE_CLIENT_ADK_TRANSPORT); the deterministic flow keeps the protocol"
+        ),
+    )
     parser.add_argument("--ui", action="store_true", help="serve the Web UI instead of the CLI client")
     parser.add_argument(
         "--brand",
@@ -1260,6 +1272,7 @@ def main() -> int:
         intent_mode=args.intent_mode,
         pure_message_mode=args.pure_message_mode,
         pure_hop=args.pure_hop,
+        client_adk_transport=True if args.adk_transport else None,
     )
 
     from shared.config import load_config

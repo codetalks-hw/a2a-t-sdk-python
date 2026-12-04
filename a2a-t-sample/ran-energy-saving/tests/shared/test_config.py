@@ -15,6 +15,7 @@ from shared.config import (
     ADK_OUTPUT_SCHEMA_WITH_TOOLS_FALSE,
     ADK_OUTPUT_SCHEMA_WITH_TOOLS_TRUE,
     ADK_SESSION_RETENTION_DAYS_ENV_KEY,
+    CLIENT_ADK_TRANSPORT_ENV_KEY,
     CLIENT_DB_ENV_KEY,
     CLIENT_MEMORY_TURNS_ENV_KEY,
     CLIENT_MIN_THROUGHPUT_ENV_KEY,
@@ -93,6 +94,7 @@ _ENV_KEYS = (
     LLM_TIMEOUT_ENV_KEY,
     LLM_MAX_ATTEMPTS_ENV_KEY,
     LONG_TASK_TRACKING_ENV_KEY,
+    CLIENT_ADK_TRANSPORT_ENV_KEY,
     TASK_POLL_INTERVAL_ENV_KEY,
     EMS_POLL_AFTER_ENV_KEY,
     EMS_STATE_POLL_ENV_KEY,
@@ -1303,3 +1305,16 @@ def test_build_adk_model_rejects_an_unsupported_provider(offline_config: SampleC
 
     with pytest.raises(ValueError, match=ADK_MODEL_PROVIDER_ENV_KEY):
         build_adk_model(live_config)
+
+
+def test_client_adk_transport_defaults_to_off(tmp_path: Path) -> None:
+    """The ADK send channel is opt-in; the deterministic transport stays the default."""
+    assert load_config(env_path=tmp_path / ".env").client_adk_transport is False
+
+
+def test_client_adk_transport_reads_a_true_value(tmp_path: Path) -> None:
+    """The launcher and a manual .env can enable the ADK send channel."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("A2AT_SAMPLE_CLIENT_ADK_TRANSPORT=true\n", encoding="utf-8")
+
+    assert load_config(env_path=env_file).client_adk_transport is True

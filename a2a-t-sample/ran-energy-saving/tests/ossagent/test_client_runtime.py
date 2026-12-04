@@ -116,6 +116,42 @@ async def test_runtime_attaches_the_trace_sink_before_building_and_clears_it_on_
     assert [span["spanId"] for span in spans] == ["s1"]
 
 
+async def test_runtime_wraps_the_a2a_t_transport_with_the_adk_send_channel(
+    offline_config: SampleConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The opt-in switch routes every A2A-T send through RemoteA2aAgent."""
+    import ossagent.runtime.client_runtime as client_runtime
+    from ossagent.runtime.transport.adk_remote import AdkRemoteA2aTransport
+
+    async def fake_discover(**kwargs: object) -> DiscoveredAgent:
+        del kwargs
+        return _card()
+
+    async def fake_create(agent: object, client_config: ClientConfig | None = None) -> _FakeA2AClient:
+        del agent, client_config
+        return _FakeA2AClient()
+
+    monkeypatch.setattr(client_runtime, "discover_agent", fake_discover)
+    monkeypatch.setattr(client_runtime, "create_client", fake_create)
+    monkeypatch.setenv("A2AT_LANGUAGE", offline_config.language)
+
+    runtime = await build_ossagent_runtime(
+        replace(offline_config, client_adk_transport=True),
+        "information",
+        "auto",
+        "sse",
+        offline_config.discovery,
+        protocol="a2a-t",
+        env_path=tmp_path / "missing.env",
+    )
+    try:
+        assert isinstance(runtime.transport, AdkRemoteA2aTransport)
+    finally:
+        await runtime.aclose()
+
+
 def test_prepare_client_sdk_env_does_not_mutate_the_source(
     offline_config: SampleConfig,
     tmp_path: Path,
@@ -846,6 +882,52 @@ def test_importing_the_client_runtime_does_not_build_a_server_model() -> None:
     )
     assert result.returncode == 0, result.stderr or result.stdout
     assert "client-import-ok" in result.stdout
+
+
+async def test_ems_runtime_wraps_the_vendor_transport_with_the_adk_send_channel(
+    offline_config: SampleConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The real-NMS path keeps EmsSseTransport underneath the ADK send channel."""
+    import ossagent.runtime.client_runtime as client_runtime
+    from ossagent.runtime.ems_client import EmsSseTransport
+    from ossagent.runtime.transport.adk_remote import AdkRemoteA2aTransport
+
+    async def fake_discover(**kwargs: object) -> DiscoveredAgent:
+        return _card()
+
+    async def fail_create(*args: object, **kwargs: object) -> object:
+        raise AssertionError("the EMS runtime must not build an a2a-sdk client")
+
+    monkeypatch.setattr(client_runtime, "discover_agent", fake_discover)
+    monkeypatch.setattr(client_runtime, "create_client", fail_create)
+    monkeypatch.setenv("A2AT_LANGUAGE", offline_config.language)
+
+    ems_config = replace(
+        offline_config,
+        discovery="ems",
+        client_adk_transport=True,
+        ems_a2a_base="https://ems.example:31127/a2a/json",
+        ems_token_url="https://ems.example:27417/rest/plat/smapp/v1/sessions",
+        ems_token_user="northbound",
+        ems_token_value="secret",
+    )
+    runtime = await build_ossagent_runtime(
+        ems_config,
+        "information",
+        "manual",
+        "sse",
+        "ems",
+        protocol="a2a-t",
+        env_path=tmp_path / "missing.env",
+    )
+    try:
+        assert isinstance(runtime.transport, AdkRemoteA2aTransport)
+        assert isinstance(runtime.transport._sample, EmsSseTransport)
+        assert runtime.ems_client is not None
+    finally:
+        await runtime.aclose()
 
 
 async def test_ems_runtime_uses_the_raw_transport_and_skips_the_a2a_sdk_client(
