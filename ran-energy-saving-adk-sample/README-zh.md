@@ -1,8 +1,8 @@
 # RAN 节能 —— 面向真机网管集成的 A2A-T 客户端
 
 本样例是 RAN 节能集成的**客户端**。工程师在 Web UI 提交自然语言请求，A2A-T SDK 用运维原文
-生成 Task-T，客户端与厂商网管（或本地参考服务端）协商，直到任务被接受并执行。模型只用于读取
-请求和产生协商决策；performative、轮次与 Task 状态由确定性代码控制。
+生成 Task-T，客户端与厂商网管协商，直到任务被接受并执行。模型只用于读取请求和产生协商决策；
+performative、轮次与 Task 状态由确定性代码控制。
 
 本样例是 SDK 验收与集成测试床，不是客户交付产品：交付源码与启动器，不包含离线安装包、
 备份/升级路径或权限模型。
@@ -22,11 +22,12 @@
 - webhook 或 SSE 传输，同步观察窗口结束后继续跟踪长任务；
 - `/tester` 的目录驱动验收批次、只读的 `/status` 页面，以及可在抽屉里新标签打开、
   也可按 run ID 直接拼 URL 的 `/runs/{runId}` 详情页；
-- 用于进场前演练的本地参考 RAN 服务端。
+- 通过 `direct` discovery 连接发布 AgentCard 的外部 A2A 服务端（实验室联调）。
 
 不支持：
 
 - 产品内的 offline / scripted 决策模式；测试替身只存在于 `tests/support/`；
+- 内置的本地参考 RAN 服务端；
 - 已退役的入站 gateway、OSS 代理跳、MIE 审批 mock 与 run 控制台；
 - 打包、升级、备份或权限模型。
 
@@ -48,12 +49,10 @@ flowchart LR
         runtime --> store
     end
 
-    ems["RAN Agent<br/>A2A-T / 标准 A2A"]
-    ref["Mock RAN Agent<br/>:8000（可选）"]
+    ems["RAN Agent / EMS<br/>A2A-T / 标准 A2A"]
 
     engineer --> presentation
     runtime -->|"Task-T + Negotiation-T<br/>或消息 + INPUT_REQUIRED"| ems
-    runtime -->|"相同协议，仅进场前自测"| ref
     ems -.->|"按 taskId / contextId 推送 webhook"| runtime
 ```
 
@@ -84,18 +83,17 @@ flowchart LR
 | `web/` | Web 呈现、run API、wire/trace API、`/status` |
 | `testing/tester/` | `/tester` 控制台：批次、阶段判定、xlsx 报告 |
 | `testing/corpus/` | 100 个手工维护的 YAML 用例及其契约模块 |
-| `testing/mock_ran_agent/` | 本地参考 RAN 服务端：A2A-T + 标准 A2A，确定性协商 |
 | `protocol/` | 仅共享 A2A/A2A-T 词汇：消息、协商类型、目标语法 |
 | `shared/` | 配置、trace、webhook 接收端、模型工厂、Prometheus 指标 |
 | `langfuse_export/` | 仅供 tester 报告使用的 Langfuse 指标客户端 |
-| `run_demo.py` | Web UI 与参考服务端的启动器 |
+| `run_demo.py` | Web UI 的启动器 |
 
 `protocol/` 不依赖运行时；运行时不在模块导入时加载业务资产；
 `ossagent/composition.py` 是唯一的装配点。
 
 `testing/` 是随产品运行的演示代码，不是 pytest 测试：`testing/tester` 提供 `/tester`，
-`testing/corpus` 保存验收用例，`testing/mock_ran_agent` 是本地参考服务端。pytest 测试与
-test-only double 位于 `tests/` 和 `tests/support/`。
+`testing/corpus` 保存验收用例。pytest 测试与 test-only double 位于 `tests/` 和
+`tests/support/`。
 
 ## 4. 快速开始
 
@@ -110,10 +108,9 @@ test-only double 位于 `tests/` 和 `tests/support/`。
 
 ```bash
 uv sync
-uv run run_demo.py --ems --ui --protocol both      # 对接厂商网管
-uv run run_demo.py --ui                            # 本地参考服务端 + UI
-uv run run_demo.py --stop                          # 只停本实例启动的进程
-uv run run_demo.py --stop --reclaim-port            # 另回收本实例遗留的 UI
+uv run run_demo.py --protocol both                 # 对接厂商网管（默认）
+uv run run_demo.py --discovery direct --server-url http://127.0.0.1:8000  # 外部 A2A 服务端
+uv run run_demo.py --stop                          # 回收本实例遗留的 Web UI
 ```
 
 **pip**
@@ -123,7 +120,7 @@ python -m venv .venv
 .venv\Scripts\activate        # Windows
 source .venv/bin/activate     # Linux/macOS
 pip install -e ".[dev]"
-python run_demo.py --ems --ui --protocol both      # 参数与上面的 uv 命令相同
+python run_demo.py --protocol both                 # 参数与上面的 uv 命令相同
 ```
 
 SDK 依赖是上游 `dev` 分支的 `a2a-t-sdk`。如果要用当前工作树的 SDK 联调，uv 用户取消
@@ -131,15 +128,15 @@ SDK 依赖是上游 `dev` 分支的 `a2a-t-sdk`。如果要用当前工作树的
 `pip install -e ".[dev]"`。
 
 打开 `http://127.0.0.1:8080/`，选择协议、输入请求，在 `runs/<runId>/wire.jsonl` 或 UI 时间线
-查看证据。`--ems` 强制 webhook 传输。交付的 `env.example` 设置了
-`A2AT_SAMPLE_LONG_TASK_TRACKING=1`，而代码默认为关闭，真机运行请保持开启。
+查看证据。交付的 `env.example` 设置了 `A2AT_SAMPLE_LONG_TASK_TRACKING=1`，而代码默认为关闭，
+真机运行请保持开启。
 
 ### 配置
 
 优先级：**CLI 参数 > shell 环境 > 每 run `.env`（`RUN_DIR/.env`）> 源 `.env` > 默认值**。
 `run_demo.py` 写每 run `.env`，并用它启动 `web.serve`。
 
-`RUN_DIR`（默认 `%TEMP%/a2at-ran-energy-saving-adk`）放 `pids.json`、进程日志与每 run `.env`。
+`RUN_DIR`（默认 `%TEMP%/a2at-ran-energy-saving-adk`）放 Web UI 日志与每 run `.env`。
 `RUNS_DIR`（默认 `runs/`）放 SQLite store、transcript、指标以及每个 run 的 wire 目录。
 
 | 键组 | 作用 |
@@ -147,9 +144,9 @@ SDK 依赖是上游 `dev` 分支的 `a2a-t-sdk`。如果要用当前工作树的
 | `ADK_MODEL_*` / `A2AT_LLM_*` | ADK 回合与 SDK 结构化调用的模型端点；`A2AT_LLM_*` 留空时从 `ADK_MODEL_*` 派生 |
 | `A2AT_SAMPLE_EMS_*` | 厂商 A2A 地址、token 接口、凭据、TLS 校验、区域、wire 日志 |
 | `A2AT_SAMPLE_WEBHOOK_*` | 回调接收端绑定地址、公网 URL、token、空闲超时 |
-| `A2AT_SAMPLE_TRANSPORT` | 默认 `webhook`（mock RAN Agent 与真机 EMS 都是）；`sse` 是显式的本地覆盖 |
+| `A2AT_SAMPLE_TRANSPORT` | `webhook`（真机 EMS 传输）；`sse` 是显式的外部服务端覆盖 |
 | `A2AT_SAMPLE_LONG_TASK_TRACKING`、`A2AT_SAMPLE_TASK_POLL_INTERVAL_SECONDS` | 继续跟踪远端 Task；后台轮询间隔（120 s） |
-| `A2AT_SAMPLE_AUTH_TOKEN` / `A2AT_SAMPLE_SERVER_AUTH_TOKEN` | UI 与本地服务端的可选 bearer token；UI token 默认留空，仅在暴露到 loopback 之外时需要 |
+| `A2AT_SAMPLE_AUTH_TOKEN` / `A2AT_SAMPLE_SERVER_AUTH_TOKEN` | UI 与 direct discovery 服务端的可选 bearer token；UI token 默认留空，仅在暴露到 loopback 之外时需要 |
 | `A2AT_SAMPLE_TRACE_SOURCE`、`A2AT_SAMPLE_TRACE_SPAN_LEVEL` | 仅样例 trace 或 `both`（增加 SDK span）；Langfuse 导出级别 |
 
 `A2AT_SAMPLE_AUTH_TOKEN` 留空时 UI API 开放，但仅在绑定 loopback 时成立；`--ui-host` 绑到

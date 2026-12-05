@@ -1,8 +1,8 @@
 # RAN energy saving — technical notes (delivery profile)
 
 This document describes the delivered profile: a live A2A-T / standard A2A client driven from
-a Web UI, with a local reference RAN server for pre-lab runs. Offline/scripted modes, the OSS
-proxy, MIE approval and the run console are not part of this profile.
+a Web UI. Offline/scripted modes, the OSS proxy, MIE approval and the run console are not part of
+this profile.
 
 ## 1. Background, goal and constraints
 
@@ -29,7 +29,6 @@ Four constraints shape the design:
 | Process | Module | Port | Role |
 |---|---|---:|---|
 | OSS Agent | `web.serve` | 8080 | presentation, run APIs, `/tester`, `/status`, webhook receiver |
-| Mock RAN Agent | `testing.mock_ran_agent.server_app` | 8000 | A2A-T + standard A2A server for pre-lab runs |
 
 ```mermaid
 flowchart LR
@@ -50,13 +49,11 @@ flowchart LR
         token["Token endpoint"]
     end
 
-    ref["Mock RAN Agent :8000<br/>(optional)"]
     langfuse["Langfuse (optional)"]
 
     operator --> presentation
     runtime -->|"A2A-T or standard A2A"| a2a
     runtime -.->|"session token"| token
-    runtime -->|"same protocols, pre-lab"| ref
     a2a -.->|"webhook push"| runtime
     runtime -.->|"best-effort export"| langfuse
 ```
@@ -118,7 +115,7 @@ Final states are protocol outcomes, separate from run status:
 | Server turns | `PROPOSE`, `ABORT` | `INPUT_REQUIRED` question |
 | Client turns | `ACCEPT`, `REJECT`, `ABORT` | continuation with `taskId` / `contextId` |
 | Counter | No such performative; a sample counter becomes Accept for target/feasibility and Reject for information | A deterministic concession tier may answer first |
-| Round budget | Server-owned `negotiationContext.round` / `maxRounds`; client echoes, never advances | Client loop up to 8 rounds; server reference policy uses 3 |
+| Round budget | Server-owned `negotiationContext.round` / `maxRounds`; client echoes, never advances | Client loop up to 8 rounds |
 | Fallback budget | `maxRounds` 5 when the vendor frame has no usable context; a separate 16-exchange safety backstop | Proposal view default 3 only when metadata carries no maximum |
 | Reject/abort | Terminal, creates no Task | Recorded as the run outcome |
 
@@ -160,12 +157,10 @@ On Web UI startup, `RunManager.recover_runs()` is the first store operation. It:
 | Path | Content | Writer |
 |---|---|---|
 | `runs/client-state.sqlite3` | `conversations`, `turns`, `runs`, `negotiation_events`, `workflow_roots`; ADK session tables in the same file | `SqliteClientStore`, `RunManager`, ADK `SqliteSessionService` |
-| `runs/task-status.sqlite3` | reference-server Tasks | `SqliteTaskStore` (server only) |
 | `runs/<runId>/wire.jsonl` | redacted outbound/inbound A2A frames | `HttpWireLog`, `EmsClient` |
 | `runs/<runId>/wire-error.jsonl` | frames rejected before the wire log | `EmsClient` |
 | `runs/<timestamp>-<scenario>.json` / `.md` | structured transcript and Markdown report | `NegotiationTranscript` |
 | `runs/metrics/run-metrics.jsonl` | one metrics document per run | `append_metrics_jsonl` |
-| `runs/<runId>/server-trace.jsonl` | reference-server spans, CLI mode only | `FileTraceEmitter` |
 
 ADK sessions are durable only when a client database path is configured; the delivered launcher
 always sets it to `client-state.sqlite3`. An unconfigured session service is in-memory.
@@ -212,8 +207,8 @@ each turn's prompt.
 
 ### 4.3 Transport and retries
 
-- `webhook` is the default transport for the mock RAN Agent and the vendor EMS (`--ems`
-  requires it); `A2AT_SAMPLE_TRANSPORT=sse` keeps the local SSE form.
+- `webhook` is the vendor EMS transport; `A2AT_SAMPLE_TRANSPORT=sse` is an explicit external
+  server override.
 - The session token is refreshed 60 s before expiry (`token_refresh_skew`).
 - A `TASK_STREAM_CONFLICT` (HTTP 409) is retried twice, after 2 s and 4 s, reusing the same
   message id so a vendor that deduplicates does not apply the answer twice.
@@ -230,7 +225,6 @@ shared shell:
 |---|---|
 | `A2AT_SAMPLE_WEBHOOK_HOST`, `_PORT`, `_PUBLIC_URL`, `_TOKEN`, TLS/auth keys | the Web UI process that binds the receiver |
 | `A2AT_SAMPLE_UI_PORT`, `_UI_HOST`, `_UI_BRAND` | the launcher / UI |
-| `A2AT_SAMPLE_TRACE_URL`, `_TRACE_TOKEN`, `_TRACE_DIR` | the launcher, pinned per run |
 | `A2AT_SAMPLE_DISCOVERY`, `_PURE_HOP`, `_DIRECT_SERVER_URL` | the launcher, pinned per run |
 
 Webhook port and public URL are validated together; a mismatch is reported unless the explicit
@@ -266,7 +260,6 @@ escape hatch is used.
 ## 7. Test gate
 
 - Unit tests: `uv run pytest tests -q` with the test-only doubles in `tests/support/`.
-- Acceptance: `/tester` against the real EMS, covering UC1 and UC2; the reference server is for
-  rehearsal only.
+- Acceptance: `/tester` against the real EMS, covering UC1 and UC2.
 - Lint: `uv run ruff check ossagent testing web protocol shared tests run_demo.py`.
 - The sample is not part of CI; the local suite is the only automated gate.

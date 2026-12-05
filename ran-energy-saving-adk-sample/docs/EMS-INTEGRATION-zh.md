@@ -233,9 +233,8 @@ GET <A2AT_SAMPLE_EMS_A2A_BASE>/tasks
 
 ### 5.5 需要收集的证据
 
-- `RUN_DIR/.env`、`RUN_DIR/pids.json` 与进程日志；
+- `RUN_DIR/.env`、Web UI 日志与进程日志；
 - `runs/<runId>/wire.jsonl`（逐帧、原样）与 `wire-error.jsonl`；
-- 使用参考服务端时的 `runs/<runId>/server-trace.jsonl`；
 - run id、实例/端口/模型、运维原文与实际观察到的 Task-T。
 
 ## 6. Run 与 Task 状态
@@ -289,7 +288,7 @@ EMS session token acquired (ttl=...)
 ```
 
 - `push_url` 必须是配置的公网地址，不是 `127.0.0.1`；
-- `agent discovered` 必须是客户地址，不是参考服务端。
+- `agent discovered` 必须是客户地址。
 
 地址缺失或错误时，先修配置，再排查其他问题。
 

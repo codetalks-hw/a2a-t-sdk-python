@@ -1,7 +1,7 @@
 # RAN 节能 —— 技术说明（交付剖面）
 
-本文描述交付剖面：由 Web UI 驱动的 live A2A-T / 标准 A2A 客户端，附带用于进场前演练的本地
-参考 RAN 服务端。offline/scripted 模式、OSS 代理、MIE 审批与 run 控制台不属于该剖面。
+本文描述交付剖面：由 Web UI 驱动的 live A2A-T / 标准 A2A 客户端。offline/scripted 模式、
+OSS 代理、MIE 审批与 run 控制台不属于该剖面。
 
 ## 1. 背景、目标与约束
 
@@ -24,7 +24,6 @@ Task。同一套代码也驱动验收批次，使现场行为在正式割接前�
 | 进程 | 模块 | 端口 | 职责 |
 |---|---|---:|---|
 | OSS Agent | `web.serve` | 8080 | presentation、run API、`/tester`、`/status`、webhook 接收端 |
-| Mock RAN Agent | `testing.mock_ran_agent.server_app` | 8000 | 进场前自测的 A2A-T + 标准 A2A 服务端 |
 
 ```mermaid
 flowchart LR
@@ -45,13 +44,11 @@ flowchart LR
         token["Token 端点"]
     end
 
-    ref["Mock RAN Agent :8000<br/>（可选）"]
     langfuse["Langfuse（可选）"]
 
     operator --> presentation
     runtime -->|"A2A-T 或标准 A2A"| a2a
     runtime -.->|"会话 token"| token
-    runtime -->|"相同协议，进场前自测"| ref
     a2a -.->|"webhook 推送"| runtime
     runtime -.->|"best-effort 导出"| langfuse
 ```
@@ -107,7 +104,7 @@ final state 是协议结果，与 run 状态分离：
 | 服务端回合 | `PROPOSE`、`ABORT` | `INPUT_REQUIRED` 问题 |
 | 客户端回合 | `ACCEPT`、`REJECT`、`ABORT` | 带 `taskId` / `contextId` 续答 |
 | counter | 无该 performative；样例层 counter 在 target/feasibility 下变为 Accept，在 information 下变为 Reject | 先走确定性 concession 层，再由决策模型答复 |
-| 轮次预算 | 服务端拥有 `negotiationContext.round` / `maxRounds`；客户端回显，不推进 | 客户端循环最多 8 轮；参考服务端策略为 3 轮 |
+| 轮次预算 | 服务端拥有 `negotiationContext.round` / `maxRounds`；客户端回显，不推进 | 客户端循环最多 8 轮 |
 | 兜底预算 | 厂商帧没有可用 context 时 `maxRounds` 取 5；另有 16 次交换的安全上限 | 仅当元数据没有上限时，提案视图默认 3 |
 | reject/abort | 终态，不创建 Task | 记为 run 结果 |
 
@@ -146,12 +143,10 @@ Web UI 启动时，`RunManager.recover_runs()` 是第一个 store 操作。它�
 | 路径 | 内容 | 写入方 |
 |---|---|---|
 | `runs/client-state.sqlite3` | `conversations`、`turns`、`runs`、`negotiation_events`、`workflow_roots`；同文件内的 ADK session 表 | `SqliteClientStore`、`RunManager`、ADK `SqliteSessionService` |
-| `runs/task-status.sqlite3` | 参考服务端 Task | `SqliteTaskStore`（仅服务端） |
 | `runs/<runId>/wire.jsonl` | 脱敏后的出站/入站 A2A 帧 | `HttpWireLog`、`EmsClient` |
 | `runs/<runId>/wire-error.jsonl` | 进入 wire 日志前被拒的帧 | `EmsClient` |
 | `runs/<timestamp>-<scenario>.json` / `.md` | 结构化 transcript 与 Markdown 报告 | `NegotiationTranscript` |
 | `runs/metrics/run-metrics.jsonl` | 每 run 一行指标文档 | `append_metrics_jsonl` |
-| `runs/<runId>/server-trace.jsonl` | 参考服务端 span，仅 CLI 模式 | `FileTraceEmitter` |
 
 只有配置了 client 数据库路径时 ADK session 才持久化；交付启动器总是把它设为
 `client-state.sqlite3`。未配置时 session service 在内存中。
@@ -194,8 +189,7 @@ Web UI 启动时，`RunManager.recover_runs()` 是第一个 store 操作。它�
 
 ### 4.3 传输与重试
 
-- mock RAN Agent 与真机 EMS 默认都用 `webhook`（`--ems` 强制要求）；`A2AT_SAMPLE_TRANSPORT=sse`
-  保留本地 SSE 形式。
+- 真机 EMS 使用 `webhook`；`A2AT_SAMPLE_TRANSPORT=sse` 是显式的外部服务端覆盖。
 - 会话 token 在过期前 60 s 刷新（`token_refresh_skew`）。
 - `TASK_STREAM_CONFLICT`（HTTP 409）重试两次，间隔 2 s、4 s，复用同一 message id，使按
   message id 去重的厂商不会把答复执行两次。
@@ -211,7 +205,6 @@ Web UI 启动时，`RunManager.recover_runs()` 是第一个 store 操作。它�
 |---|---|
 | `A2AT_SAMPLE_WEBHOOK_HOST`、`_PORT`、`_PUBLIC_URL`、`_TOKEN`、TLS/鉴权键 | 绑定接收端的 Web UI 进程 |
 | `A2AT_SAMPLE_UI_PORT`、`_UI_HOST`、`_UI_BRAND` | 启动器 / UI |
-| `A2AT_SAMPLE_TRACE_URL`、`_TRACE_TOKEN`、`_TRACE_DIR` | 启动器，按 run 固定 |
 | `A2AT_SAMPLE_DISCOVERY`、`_PURE_HOP`、`_DIRECT_SERVER_URL` | 启动器，按 run 固定 |
 
 webhook 端口与公网 URL 成组校验；不一致会报告，除非显式使用逃生开关。
@@ -246,6 +239,6 @@ webhook 端口与公网 URL 成组校验；不一致会报告，除非显式使�
 ## 7. 测试门禁
 
 - 单元测试：`uv run pytest tests -q`，使用 `tests/support/` 的 test-only double。
-- 验收：`/tester` 对真机网管执行，覆盖 UC1 与 UC2；参考服务端只用于演练。
+- 验收：`/tester` 对真机网管执行，覆盖 UC1 与 UC2。
 - 静态检查：`uv run ruff check ossagent testing web protocol shared tests run_demo.py`。
 - 样例不在 CI 中运行；本地全量套件是唯一自动化门禁。

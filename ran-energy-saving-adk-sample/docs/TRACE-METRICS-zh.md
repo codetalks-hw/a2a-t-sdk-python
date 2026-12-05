@@ -9,7 +9,6 @@
 |---|---|---|---|
 | 原始报文 | `ossagent/runtime/ems_client.py`、`ossagent/runtime/wire_log.py` | `runs/<runId>/wire.jsonl` | 每个请求/响应帧，现场排障首选 |
 | 被拒帧 | `ossagent/runtime/ems_client.py` | `runs/<runId>/wire-error.jsonl` | 进入 `wire.jsonl` 之前被拒的帧 |
-| 本地服务端 span | `shared/trace.py`（`FileTraceEmitter`） | `runs/<runId>/server-trace.jsonl` | CLI 模式下参考服务端的时间线 |
 | UI 时间线 span | `shared/trace.py`（`record_span` / `emit_span`） | 进程内存，或持久化后的重建；由 `/api/runs/<runId>/trace.json` 提供 | Web UI 的 run 时间线 |
 | Run 指标 | `ossagent/runtime/run_metrics.py` | `runs/metrics/run-metrics.jsonl` | token、延迟、协商与 accuracy 汇总 |
 | Prometheus 指标 | `shared/metrics.py` | 各进程的 `GET /metrics` | 进程内存中的计数与摘要，按进程抓取 |
@@ -18,8 +17,7 @@
 UI 时间线使用样例自己的 JSON span 信封，不是 OpenTelemetry。真正的 OTel span 只出现在
 Langfuse 导出器，以及 `A2AT_SAMPLE_TRACE_SOURCE=both` 时的 A2A-T SDK 观测层。
 
-`server-trace.jsonl` 只在参考服务端通过 `FileTraceEmitter` 写 span 时存在（CLI 模式）。
-UI 模式下服务端改为 POST 到 `/api/runs/<runId>/trace`；真机 run 没有本地服务端。
+真机 run 没有本地服务端，因此不存在服务端 span；样例记录每一跳的客户端一侧。
 
 ## 2. Span 生产者
 
@@ -28,9 +26,6 @@ UI 模式下服务端改为 POST 到 `/api/runs/<runId>/trace`；真机 run 没�
 | ADK 模型回合（决策与意图） | `shared/adk_tracing.py`（`TracingLlm`、`TracePlugin`） | 每个模型回合一个 `llm` span，每次工具调用一个 `tool` span |
 | SDK 结构化调用 | `shared/traced_llm.py` | 每次 `LLMClient.structured` 调用一个 `llm` span：Task-T slot 抽取、校验、Negotiation-T 抽取 |
 | EMS transport | `ossagent/runtime/transport/helpers.py` | `transport` span（token、开流、轮询），仅在 `full` 级别导出 |
-| 参考服务端执行 | `testing/mock_ran_agent/server_executor.py` | `execution`、`tool`、`llm`、cancelled |
-| 参考服务端请求/阶段/校验 | `testing/mock_ran_agent/request_trace.py` | `request`、`stage`、`validation`、`question`、`answer` |
-| 参考服务端协商前处理 | `testing/mock_ran_agent/pre_task_negotiation.py` | `negotiation_started` |
 | OTel 厂商请求子 span | `shared/trace_propagation.py`、`shared/langfuse_tracing.py` | 每个出站厂商请求一个子 span |
 | SDK 协议 span（`both` 模式） | `shared/sdk_observability.py`、`ossagent/runtime/assembly/observed.py` | 每次发送一个 `a2at_client_call` CLIENT span，每次推送一个 LINK span |
 
@@ -41,7 +36,7 @@ UI 模式下服务端改为 POST 到 `/api/runs/<runId>/trace`；真机 run 没�
 
 两套 trace 上下文并存，不能合并：
 
-- **本地 A2A 跳**（`UI → 参考服务端`）共享 run 的 trace，携带 `traceparent`、
+- **Direct A2A 跳**（`UI → 外部 A2A 服务端`）共享 run 的 trace，携带 `traceparent`、
   `x-a2at-run-id`、`x-a2at-conversation-id`、`x-a2at-user-id`、
   `x-a2at-downstream-trace-id`、`x-a2at-workflow-trace` 与 `x-a2at-decision-mode`
   （`shared/trace_propagation.py`）。
@@ -66,7 +61,7 @@ UI 模式下服务端改为 POST 到 `/api/runs/<runId>/trace`；真机 run 没�
 - 与同步响应中已出现的 message id 重复的推送仍会写入 `wire.jsonl`，标
   `dropped="duplicate"` 后忽略；同步响应本身不会被去重丢弃。
 - span 载荷上限 256 KiB（保留头尾各 8 KiB，并写 `_traceTruncated` 标记）。这只影响
-  `server-trace.jsonl` 与 UI 摄入的 span，不影响 `wire.jsonl`。
+  UI 摄入的 span，不影响 `wire.jsonl`。
 
 tester 工作簿受 Excel 单元格上限（32,000 字符）约束。超限时完整逐帧 JSON 移到
 `交互报文` 工作表，一帧一行；只有单个超大帧才会切分。见
@@ -86,7 +81,7 @@ tester 工作簿受 Excel 单元格上限（32,000 字符）约束。超限时�
 任何代码回读该文件；tester 的指标列来自 Langfuse（第 6 节）。
 
 每个进程还在 `GET /metrics` 暴露 Prometheus 文本（`shared/metrics.py`）。注册表是进程内存、
-进程本地，因此部署时分别抓取 Web UI 与参考服务端：
+进程本地，因此部署时直接抓取 Web UI：
 
 | 指标 | 类型 | 含义 |
 |---|---|---|
@@ -94,7 +89,6 @@ tester 工作簿受 Excel 单元格上限（32,000 字符）约束。超限时�
 | `a2at_client_runs_in_flight` | gauge | 本进程正在执行的 run |
 | `a2at_client_run_duration_seconds` | summary | run 端到端耗时 |
 | `a2at_negotiation_rounds_total` | counter | 协商消息，按 side 与 round 计数 |
-| `a2at_server_tasks_total` | counter | 参考服务端任务执行数，按终态计数 |
 
 ## 6. Langfuse
 
@@ -129,9 +123,8 @@ prompt。
 |---|---|
 | 发了什么、收到什么 | `runs/<runId>/wire.jsonl`；被拒帧看 `wire-error.jsonl` |
 | 哪一步失败 | `GET /api/runs/<runId>/trace.json`（UI 时间线） |
-| 参考服务端细节 | `runs/<runId>/server-trace.jsonl`（CLI 模式） |
 | token / 延迟 / accuracy | `runs/metrics/run-metrics.jsonl` |
 | tester 指标列 | `runs/<runId>/langfuse-export/metrics.json` 与报告注释 |
-| 实时计数 | Web UI 与参考服务端进程的 `GET /metrics` |
+| 实时计数 | Web UI 进程的 `GET /metrics` |
 
 本交付没有指标控制台；`/metrics` 是供抓取的 Prometheus 文本，不是 run 历史。

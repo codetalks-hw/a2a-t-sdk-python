@@ -9,8 +9,8 @@ invent a synonym.
 
 ## Rules / 使用规则
 
-1. Architecture diagrams and role tables use only `OSS Agent`, `RAN Agent` and `Mock RAN Agent`.
-   架构图/角色表的三方只写 `OSS Agent`、`RAN Agent`、`Mock RAN Agent`。
+1. Architecture diagrams and role tables use only `OSS Agent` and `RAN Agent`.
+   架构图/角色表只写 `OSS Agent`、`RAN Agent`。
 2. Prose may use `vendor EMS` / `厂商网管` for the customer's deployment; they are not diagram
    node names. 正文讨论客户实际部署时可以用 `vendor EMS` / `厂商网管`，但不用作图节点名。
 3. Code identifiers, config keys and API/DB values follow the code; this glossary does not rename
@@ -19,15 +19,12 @@ invent a synonym.
 
 ## 1. Actors and topology / 角色与拓扑
 
-`OSS Agent` is the client and calls `RAN Agent`; for pre-lab rehearsal, `Mock RAN Agent` replaces
-`RAN Agent`. `OSS Agent` 作为客户端调用 `RAN Agent`；进场前演练时用 `Mock RAN Agent` 替代
-`RAN Agent`。
+`OSS Agent` is the client and calls `RAN Agent`. `OSS Agent` 作为客户端调用 `RAN Agent`。
 
 | English | 中文 | Definition | 说明 |
 |---|---|---|---|
 | **OSS Agent** | OSS Agent | The sample's client process: Web UI page, run API, `/tester`, `/status`, webhook receiver, decision and protocol runtime (`web.serve` :8080). | 本样例的客户端进程：页面、run API、`/tester`、`/status`、webhook 接收端、决策与协议运行时（`web.serve` :8080）。图/角色表只写这个名称。 |
 | **RAN Agent** | RAN Agent | The RAN energy-saving agent under test; in the delivery profile, the customer's vendor EMS. | 被测的 RAN 节能 agent；交付剖面中是客户的厂商 EMS。图/角色表只写这个名称。 |
-| **Mock RAN Agent** | Mock RAN Agent | Local reference implementation of the RAN Agent for pre-lab rehearsal (`testing/mock_ran_agent` :8000, A2A-T + standard A2A). | RAN Agent 的本地参考实现，用于进场前演练（`testing/mock_ran_agent` :8000，A2A-T + 标准 A2A）。图/角色表只写这个名称。 |
 | **vendor EMS** | vendor EMS / 厂商网管 | The customer's deployed RAN Agent; the domain term used in prose and integration docs. | 客户实际部署的 RAN Agent；正文与对接文档的领域名。不作图节点。 |
 | **Web UI** | Web UI | The browser page served by OSS Agent. | OSS Agent 提供的浏览器页面；只指页面，不指进程。 |
 | **NMS** | NMS | Legacy name for the network management system. | 网络管理系统的旧称；新文档禁用，中文“网管”保留，历史文档例外。 |

@@ -115,5 +115,5 @@ notes.
 - The tester does not modify the corpus or rewrite the operator's text.
 - It does not decide protocol behaviour for the client; it compares observations with the case
   expectations.
-- Acceptance must target the real EMS; the reference server is for pre-lab rehearsal only.
+- Acceptance must target the real EMS.
 - The review, annotation and comparison consoles are not part of the delivery.

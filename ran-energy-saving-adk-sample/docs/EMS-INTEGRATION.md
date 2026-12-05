@@ -250,9 +250,8 @@ the quota) and `status.timestamp` (whether a state is a replay).
 
 ### 5.5 Evidence to collect
 
-- `RUN_DIR/.env`, `RUN_DIR/pids.json` and process logs;
+- `RUN_DIR/.env`, the Web UI log and process logs;
 - `runs/<runId>/wire.jsonl` (every frame, verbatim) and `wire-error.jsonl`;
-- `runs/<runId>/server-trace.jsonl` when the reference server is used;
 - run id, instance/port/model, the operator's original request and the observed Task-T.
 
 ## 6. Run and Task states
@@ -307,7 +306,7 @@ EMS session token acquired (ttl=...)
 ```
 
 - `push_url` must be the configured public URL, not `127.0.0.1`;
-- `agent discovered` must show the customer endpoint, not the reference server.
+- `agent discovered` must show the customer endpoint.
 
 Fix configuration before debugging anything else when an address is wrong.
 

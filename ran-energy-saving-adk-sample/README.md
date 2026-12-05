@@ -2,9 +2,9 @@
 
 This sample is the client side of a RAN energy-saving integration. An engineer submits a
 natural-language request in the Web UI; the A2A-T SDK turns the original text into a Task-T;
-the client negotiates with the vendor EMS (or with a local reference server) until the Task is
-accepted and executed. Model calls are used only for reading the request and authoring
-negotiation decisions; performatives, rounds and Task state stay in deterministic code.
+the client negotiates with the vendor EMS until the Task is accepted and executed. Model calls
+are used only for reading the request and authoring negotiation decisions; performatives, rounds
+and Task state stay in deterministic code.
 
 The sample is an SDK acceptance and integration bed, not a customer-deployed product. It ships
 source and a launcher, not an offline package, backup/upgrade path or permission model.
@@ -24,11 +24,12 @@ Supported:
 - webhook or SSE transport, with long-task tracking after the synchronous observation window;
 - catalog-driven acceptance batches in `/tester`, a read-only `/status` page and a shared
   run-detail page at `/runs/{runId}` (open in a new tab from the tester drawer);
-- a local reference RAN server for pre-lab rehearsal.
+- `direct` discovery against an external A2A server that publishes an AgentCard (lab trials).
 
 Not supported:
 
 - offline or scripted decision modes in the product; test doubles live only under `tests/support/`;
+- a bundled local reference RAN server;
 - the retired inbound gateway, OSS proxy hop, MIE approval mock and run console;
 - packaging, upgrade, backup or permission models.
 
@@ -50,12 +51,10 @@ flowchart LR
         runtime --> store
     end
 
-    ems["RAN Agent<br/>A2A-T / standard A2A"]
-    ref["Mock RAN Agent<br/>:8000 (optional)"]
+    ems["RAN Agent / EMS<br/>A2A-T / standard A2A"]
 
     engineer --> presentation
     runtime -->|"Task-T + Negotiation-T<br/>or message + INPUT_REQUIRED"| ems
-    runtime -->|"same protocols, pre-lab"| ref
     ems -.->|"webhook by taskId / contextId"| runtime
 ```
 
@@ -89,18 +88,17 @@ One run executes this chain:
 | `web/` | Web presentation, run APIs, wire/trace APIs, `/status` |
 | `testing/tester/` | `/tester` console: batches, staged verdicts, xlsx report |
 | `testing/corpus/` | 100 hand-maintained YAML cases and their contract modules |
-| `testing/mock_ran_agent/` | local reference RAN server: A2A-T + standard A2A, deterministic negotiation |
 | `protocol/` | shared A2A/A2A-T vocabulary only: messages, negotiation kinds, target grammar |
 | `shared/` | config, tracing, webhook receiver, model factory, Prometheus metrics |
 | `langfuse_export/` | metrics-only Langfuse client used by the tester report |
-| `run_demo.py` | launcher for the Web UI and the reference server |
+| `run_demo.py` | launcher for the Web UI |
 
 `protocol/` does not depend on the runtime, and the runtime does not import business assets at
 module import time; `ossagent/composition.py` is the only place that wires them.
 
-`testing/` is runtime demo code, not the pytest suite: `testing/tester` serves `/tester`,
-`testing/corpus` holds acceptance cases, and `testing/mock_ran_agent` is the local reference
-server. The pytest suite and its test-only doubles live in `tests/` and `tests/support/`.
+`testing/` is runtime demo code, not the pytest suite: `testing/tester` serves `/tester` and
+`testing/corpus` holds acceptance cases. The pytest suite and its test-only doubles live in
+`tests/` and `tests/support/`.
 
 ## 4. Quick start
 
@@ -116,10 +114,9 @@ repository virtualenv is not used. Requires Python 3.12+. Copy `env.example` to 
 
 ```bash
 uv sync
-uv run run_demo.py --ems --ui --protocol both      # vendor EMS
-uv run run_demo.py --ui                            # local reference server + UI
-uv run run_demo.py --stop                          # stop this instance's processes
-uv run run_demo.py --stop --reclaim-port            # also reclaim this instance's orphaned UI
+uv run run_demo.py --protocol both                 # vendor EMS (the default)
+uv run run_demo.py --discovery direct --server-url http://127.0.0.1:8000  # external A2A server
+uv run run_demo.py --stop                          # stop this instance's orphaned Web UI
 ```
 
 **pip**
@@ -129,7 +126,7 @@ python -m venv .venv
 .venv\Scripts\activate        # Windows
 source .venv/bin/activate     # Linux/macOS
 pip install -e ".[dev]"
-python run_demo.py --ems --ui --protocol both      # same arguments as the uv commands
+python run_demo.py --protocol both                 # same arguments as the uv commands
 ```
 
 The SDK dependency is `a2a-t-sdk` from the upstream `dev` branch. To develop against this working
@@ -137,27 +134,26 @@ tree instead, uncomment the `[tool.uv.sources]` block in `pyproject.toml` for uv
 `pip install -e /path/to/a2a-t-sdk-python` before `pip install -e ".[dev]"` for pip.
 
 Open `http://127.0.0.1:8080/`, choose the protocol, enter the request, and inspect
-`runs/<runId>/wire.jsonl` or the UI timeline. `--ems` forces the webhook transport. The delivered
-`env.example` sets `A2AT_SAMPLE_LONG_TASK_TRACKING=1`; the code default is off, so keep it set for
-a real EMS.
+`runs/<runId>/wire.jsonl` or the UI timeline. The delivered `env.example` sets
+`A2AT_SAMPLE_LONG_TASK_TRACKING=1`; the code default is off, so keep it set for a real EMS.
 
 ### Configuration
 
 Precedence: **CLI argument > shell environment > per-run `.env` (`RUN_DIR/.env`) > source `.env`
 > default**. `run_demo.py` writes the per-run `.env` and starts `web.serve` with it.
 
-`RUN_DIR` (default `%TEMP%/a2at-ran-energy-saving-adk`) holds `pids.json`, process logs and the
-per-run `.env`. `RUNS_DIR` (default `runs/`) holds the SQLite stores, transcripts, metrics and
-one wire directory per run.
+`RUN_DIR` (default `%TEMP%/a2at-ran-energy-saving-adk`) holds the Web UI log and the per-run
+`.env`. `RUNS_DIR` (default `runs/`) holds the SQLite stores, transcripts, metrics and one wire
+directory per run.
 
 | Key group | Effect |
 |---|---|
 | `ADK_MODEL_*` / `A2AT_LLM_*` | model endpoint for ADK turns and SDK structured calls; blank `A2AT_LLM_*` derives from `ADK_MODEL_*` |
 | `A2AT_SAMPLE_EMS_*` | vendor A2A surface, token endpoint, credentials, TLS verification, region, wire log |
 | `A2AT_SAMPLE_WEBHOOK_*` | callback receiver bind address, public URL, token, idle timeout |
-| `A2AT_SAMPLE_TRANSPORT` | `webhook` by default (mock RAN Agent and EMS); `sse` is an explicit local override |
+| `A2AT_SAMPLE_TRANSPORT` | `webhook` (the vendor EMS transport); `sse` is an explicit external-server override |
 | `A2AT_SAMPLE_LONG_TASK_TRACKING`, `A2AT_SAMPLE_TASK_POLL_INTERVAL_SECONDS` | keep tracking a remote Task; background poll interval (120 s) |
-| `A2AT_SAMPLE_AUTH_TOKEN` / `A2AT_SAMPLE_SERVER_AUTH_TOKEN` | optional bearer tokens of the UI and the local server; the UI token is empty by default and only needed beyond loopback |
+| `A2AT_SAMPLE_AUTH_TOKEN` / `A2AT_SAMPLE_SERVER_AUTH_TOKEN` | optional bearer tokens of the UI and a direct-discovery server; the UI token is empty by default and only needed beyond loopback |
 | `A2AT_SAMPLE_TRACE_SOURCE`, `A2AT_SAMPLE_TRACE_SPAN_LEVEL` | sample-only trace vs `both` (adds SDK spans); Langfuse export level |
 
 An empty `A2AT_SAMPLE_AUTH_TOKEN` keeps the UI API open, but only while the UI is bound to

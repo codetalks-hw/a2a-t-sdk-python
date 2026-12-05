@@ -316,8 +316,8 @@ validate 映射、可选块的形状、`blocked_followup` 的派生逻辑。失�
 本地约定：`concurrency: 4`，`stopAfter: accepted`。
 
 ```bash
-# 1) 启动本地参考服务端和 UI（按当前环境的 .env 配置）
-uv run run_demo.py --ui --protocol both
+# 1) 启动 Web UI（按当前环境的 .env 连接真机 EMS）
+uv run run_demo.py --protocol both
 
 # 2) YAML 改完后让运行中的 catalog 重新加载，不必重启 UI
 curl -X POST http://127.0.0.1:8080/api/tester/catalog/reload

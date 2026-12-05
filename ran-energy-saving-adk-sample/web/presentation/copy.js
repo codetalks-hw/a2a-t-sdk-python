@@ -122,15 +122,15 @@ const EN = {
     laneStatus: "← status, questions",
     mieOrg: "Huawei · plan approval",
     emsNote: "Black box: we only see what it reports over A2A.",
-    planReady: "The plan is ready. The RAN Agent asks the local reference server to review it.",
+    planReady: "The plan is ready. The RAN Agent requests a plan review.",
     engWait: "Waiting for the plan review",
     steps: { send: "A2A task sent", approval: "Approve plan" },
     mieKicker: "Approval · local plan review",
     mieTitle: "Review the energy-saving plan",
     mieWait: "The local plan review is waiting for the engineer's decision.",
     mieNote:
-      "The RAN Agent asked the local reference server over standard A2A. Nothing is applied before the review.",
-    mieRequest: "RAN Agent asks the local reference server to review the plan.",
+      "The RAN Agent requested the plan review over standard A2A. Nothing is applied before the review.",
+    mieRequest: "RAN Agent requests a plan review.",
     mieApproved: "Plan approved. RAN Agent resumes.",
     engAcknowledged: "Plan acknowledged",
     metrics: "This A2A run",
@@ -166,9 +166,9 @@ const EN = {
     purePropose:
       "The RAN Agent needs a value and returns a standard A2A INPUT_REQUIRED task. The OSS Agent answers with a follow-up message on the same task.",
     pureApprovalReady:
-      "The plan is ready. The RAN Agent asks the local reference server to review it over standard A2A.",
+      "The plan is ready. The RAN Agent requests a plan review over standard A2A.",
     pureApproval:
-      "The RAN Agent asks the local reference server to review the plan over standard A2A. The engineer decides there, and the server answers the RAN Agent.",
+      "The RAN Agent requests a plan review over standard A2A. The engineer decides, and the RAN Agent resumes.",
     pureExecute:
       "The RAN Agent applies the approved plan; the radio sites report the execution results back over A2A.",
     pureReport:
@@ -184,7 +184,7 @@ const EN = {
       "Data is being collected. The RAN Agent measures the cluster before preparing any optimization suggestion.",
     "collect-done": "Data collection completed. The RAN Agent prepares optimization suggestions.",
     approval:
-      "Approval 2. The RAN Agent proposes optimization suggestions as plan commands; the engineer reviews them in the local reference server and approves or rejects the change.",
+      "Approval 2. The RAN Agent proposes optimization suggestions as plan commands; the engineer reviews them and approves or rejects the change.",
     "approval-rejected":
       "Without approval nothing reaches the network. No suggestion is executed and no report follows.",
     apply:
@@ -209,7 +209,7 @@ const EN = {
     emsOrg: "Huawei · energy saving",
     emsNote: "Black box: we only see what it reports over A2A-T.",
     approval: "Local plan review",
-    approvalOrg: "Local reference server · plan review",
+    approvalOrg: "RAN Agent · plan review",
     cells: "Radio sites",
     cellsRegion: "Region A",
     cellsSub: "test cluster",
@@ -762,7 +762,7 @@ const EN = {
       {
         when: "Day 9 onward · Mon–Thu only",
         title: "Plan review, then daily optimization",
-        body: "The RAN Agent proposes optimization suggestions as plan commands. The engineer reviews them in the local reference server and approves the change. Only then are they applied, followed by daily reports and the intent report.",
+        body: "The RAN Agent proposes optimization suggestions as plan commands. The engineer reviews them and approves the change. Only then are they applied, followed by daily reports and the intent report.",
         hitl: "Approval 2 · plan review",
       },
     ],
@@ -987,14 +987,14 @@ const ZH = {
     laneStatus: "← 状态、问题",
     mieOrg: "Huawei · 方案审批",
     emsNote: "黑盒：我们只能看到它通过 A2A 上报的内容。",
-    planReady: "方案已准备好，RAN Agent 请求本地参考服务端评估。",
+    planReady: "方案已准备好，RAN Agent 请求评估方案。",
     engWait: "等待计划评估",
     steps: { send: "A2A 任务已发送", approval: "批准方案" },
     mieKicker: "审批 · 本地计划评估",
     mieTitle: "评估节能方案",
     mieWait: "本地计划评估正在等待工程师的决定。",
-    mieNote: "RAN Agent 通过标准 A2A 请求本地参考服务端评估；批准前不会执行任何变更。",
-    mieRequest: "RAN Agent 请求本地参考服务端评估方案。",
+    mieNote: "RAN Agent 通过标准 A2A 请求评估方案；批准前不会执行任何变更。",
+    mieRequest: "RAN Agent 请求评估方案。",
     mieApproved: "计划已批准，RAN Agent 继续执行。",
     engAcknowledged: "方案已确认",
     metrics: "本次 A2A 运行",
@@ -1024,9 +1024,9 @@ const ZH = {
     pureStrategy: "RAN Agent 接受任务，先准备节能方案，再请求计划评估。",
     purePropose:
       "RAN Agent 需要补一个值，于是返回标准 A2A 的 INPUT_REQUIRED 任务；OSS Agent 在同一任务上发后续消息回答。",
-    pureApprovalReady: "方案已准备好，RAN Agent 通过标准 A2A 请求本地参考服务端评估。",
+    pureApprovalReady: "方案已准备好，RAN Agent 通过标准 A2A 请求评估方案。",
     pureApproval:
-      "RAN Agent 通过标准 A2A 请求本地参考服务端评估方案；工程师在本地决定，服务端再把结果回给 RAN Agent。",
+      "RAN Agent 通过标准 A2A 请求评估方案；工程师决定后，RAN Agent 继续执行。",
     pureExecute: "RAN Agent 执行已批准的方案，无线站点通过 A2A 上报执行结果。",
     pureReport: "RAN Agent 把报告回给 OSS Agent，由 OSS Agent 汇总给工程师。",
     pureFinish: "A2A 会话结束。",
@@ -1037,7 +1037,7 @@ const ZH = {
       "数据采集：在集群上采集 3–7 天测量数据，之后才做优化。这里按时间压缩展示。",
     "collect-progress": "正在采集数据；RAN Agent 先测量集群，再准备优化建议。",
     "collect-done": "数据采集完成，RAN Agent 开始准备优化建议。",
-    approval: "审批 2。RAN Agent 以计划指令形式提出优化建议；工程师在本地参考服务端核对后确认或拒绝该变更。",
+    approval: "审批 2。RAN Agent 以计划指令形式提出优化建议；工程师核对后确认或拒绝该变更。",
     "approval-rejected": "没有确认，任何内容都不会到达网络；不执行建议，也不生成报告。",
     apply: "已确认的计划指令下发到无线站点，活跃载波随之减少。",
     execute: "无线站点执行 MML，并把执行结果上报给 RAN Agent，由它通过 A2A-T 汇总。",
@@ -1058,7 +1058,7 @@ const ZH = {
     emsOrg: "华为 · 节能",
     emsNote: "黑盒：只通过 A2A-T 汇报它做了什么。",
     approval: "本地计划评估",
-    approvalOrg: "本地参考服务端 · 计划评估",
+    approvalOrg: "RAN Agent · 计划评估",
     cells: "无线站点",
     cellsRegion: "区域 A",
     cellsSub: "测试集群",
@@ -1411,7 +1411,7 @@ const ZH = {
       run_not_running: "run 已不在运行中，未发送审批。",
       approval_not_pending: "该 run 当前没有待审批项。",
     },
-    note: "在本地参考服务端确认计划建议之前，任何内容都不会到达网络。",
+    note: "在确认计划建议之前，任何内容都不会到达网络。",
     policy: "运营商策略：仅在周一至周四执行变更。",
     suggestions: "优化建议已准备好，等待审核。",
     suggestionsReady: "已生成 10 条优化建议（计划指令），请确认。",
@@ -1595,7 +1595,7 @@ const ZH = {
       {
         when: "第 9 天起 · 仅周一至周四",
         title: "MML 审核，然后每日优化",
-        body: "RAN Agent 以计划指令形式提出优化建议；工程师在本地参考服务端核对并确认后，变更才下发，随后是每日报告和意图报告。",
+        body: "RAN Agent 以计划指令形式提出优化建议；工程师核对并确认后，变更才下发，随后是每日报告和意图报告。",
         hitl: "审批 2 · 计划评估",
       },
     ],
