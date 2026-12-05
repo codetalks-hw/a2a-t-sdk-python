@@ -73,7 +73,7 @@ PURE_FOLLOWUP_BOTH = "both"
 PURE_FOLLOWUP_TASK = "task"
 PURE_FOLLOWUP_CONTEXT = "context"
 
-#: Hop a standard A2A (``pure``) client takes. ``direct`` calls the local RAN Agent; ``ems``
+#: Hop a standard A2A (``pure``) client takes. ``direct`` calls an external A2A server; ``ems``
 #: calls the vendor directly so a plain Create/Modify/answer sequence addresses the vendor's own
 #: Task. The hop is deployment-level and validated at startup.
 PURE_HOP_DIRECT = "direct"
@@ -148,7 +148,7 @@ CA_BUNDLE_DERIVED_KEYS: tuple[str, ...] = (
 )
 #: Directory of the run transcripts, EMS wire logs and the UI/SQLite history.
 RUNS_DIR_ENV_KEY = "A2AT_SAMPLE_RUNS_DIR"
-#: Hop a standard A2A client takes: ``direct`` (local RAN Agent) or ``ems`` (vendor direct).
+#: Hop a standard A2A client takes: ``direct`` (external A2A server) or ``ems`` (vendor direct).
 PURE_HOP_ENV_KEY = "A2AT_SAMPLE_PURE_HOP"
 PURE_MESSAGE_MODE_ENV_KEY = "A2AT_SAMPLE_PURE_MESSAGE_MODE"
 HTTP_TIMEOUT_ENV_KEY = "A2AT_SAMPLE_HTTP_TIMEOUT_SECONDS"
@@ -157,7 +157,6 @@ LLM_MAX_ATTEMPTS_ENV_KEY = "A2AT_SAMPLE_LLM_MAX_ATTEMPTS"
 #: Length of one local operator-decision window. The run keeps waiting after it expires; only an
 #: explicit decision sends a protocol message.
 MANUAL_DECISION_TIMEOUT_ENV_KEY = "A2AT_SAMPLE_MANUAL_DECISION_TIMEOUT_SECONDS"
-TASK_DB_ENV_KEY = "A2AT_SAMPLE_TASK_DB"
 #: Long-running downstream task tracking: ``auto`` enables it for the real EMS webhook hop.
 #: Seconds the client keeps the initial synchronous stream before handing the task to the tracker.
 #: UI poll interval while a long-running downstream Task is tracked.
@@ -175,13 +174,9 @@ ADK_SESSION_RETENTION_DAYS_ENV_KEY = "A2AT_SAMPLE_ADK_SESSION_RETENTION_DAYS"
 CLIENT_MIN_THROUGHPUT_ENV_KEY = "A2AT_SAMPLE_CLIENT_MIN_THROUGHPUT_MBPS"
 AUTH_TOKEN_ENV_KEY = "A2AT_SAMPLE_AUTH_TOKEN"
 SERVER_AUTH_TOKEN_ENV_KEY = "A2AT_SAMPLE_SERVER_AUTH_TOKEN"
-#: Server-side protocol mode (``a2a-t`` / ``a2a`` / ``both``). The launcher also writes it into the
+#: Interaction protocol mode (``a2a-t`` / ``a2a`` / ``both``). The launcher also writes it into the
 #: per-run ``.env``; manual starts must read the same file instead of only ``os.environ``.
 PROTOCOL_MODE_ENV_KEY = "A2AT_SAMPLE_PROTOCOL_MODE"
-#: Cross-process trace emitter of the server/client-agent hops. The launcher owns these values per run.
-TRACE_URL_ENV_KEY = "A2AT_SAMPLE_TRACE_URL"
-TRACE_TOKEN_ENV_KEY = "A2AT_SAMPLE_TRACE_TOKEN"
-TRACE_DIR_ENV_KEY = "A2AT_SAMPLE_TRACE_DIR"
 #: Recovery window for a run left ``running`` by a dead process; an older snapshot is not resumed.
 TASK_RETENTION_DAYS_ENV_KEY = "A2AT_SAMPLE_TASK_RETENTION_DAYS"
 
@@ -221,16 +216,10 @@ EMS_REQUEST_TIMEOUT_ENV_KEY = "A2AT_SAMPLE_EMS_REQUEST_TIMEOUT_SECONDS"
 #: Budget of one ``message:send`` (Create / Modify / negotiation answer). The vendor's Create can
 #: take 200+ seconds; GET/poll/cancel keep the shorter request timeout.
 EMS_SEND_TIMEOUT_ENV_KEY = "A2AT_SAMPLE_EMS_SEND_TIMEOUT_SECONDS"
-#: Region the deployment serves. A real-EMS run overrides the scenario region with it; the local
-#: reference server accepts it as a served area as well, and the tester's paired baseline names it.
+#: Region the deployment serves. A real-EMS run overrides the scenario region with it.
 EMS_REGION_ENV_KEY = "A2AT_SAMPLE_EMS_REGION"
 #: Whether the raw EMS exchange is written to ``runs/<runId>/wire.jsonl``.
 EMS_WIRE_LOG_ENV_KEY = "A2AT_SAMPLE_EMS_WIRE_LOG"
-PLANNER_MODEL_ENV_KEY = "A2AT_SAMPLE_PLANNER_MODEL"
-PLANNER_API_BASE_ENV_KEY = "A2AT_SAMPLE_PLANNER_API_BASE"
-PLANNER_API_KEY_ENV_KEY = "A2AT_SAMPLE_PLANNER_API_KEY"
-PLANNER_TIMEOUT_ENV_KEY = "A2AT_SAMPLE_PLANNER_TIMEOUT_SECONDS"
-PLANNER_MAX_STEPS_ENV_KEY = "A2AT_SAMPLE_PLANNER_MAX_STEPS"
 
 #: Defaults matching ``env.example``.
 DEFAULT_HOST = "127.0.0.1"
@@ -312,8 +301,6 @@ DEFAULT_EMS_POLL_INTERVAL_SECONDS = 30.0
 #: do name sites the vendor serves (``BTS59005G101_246_11_8``, ``NRDT_Peru_102_63_21_15``,
 #: ``LTE_81255_Lampsite``, ``LTE_RF_1039``), because the EMS rejects any other site.
 
-#: LangGraph planner defaults (the server's post-accept execution agent).
-DEFAULT_PLANNER_MAX_STEPS = 12
 DEFAULT_ADK_MODEL_PROVIDER = "litellm"
 DEFAULT_ADK_MODEL_NAME = "openai/mass/volcengine/deepseek-v4.1-flash"
 DEFAULT_ADK_MODEL_API_BASE = "http://127.0.0.1:31943/v1"
@@ -359,8 +346,8 @@ def _resolved_dir(values: dict[str, str | None], key: str, default: Path) -> str
 def _pure_hop(values: dict[str, str | None], discovery: str) -> str:
     """Resolve the hop of a standard A2A request, rejecting an unsupported value.
 
-    A vendor-EMS deployment defaults to the direct hop: the OSS Agent is the only client layer,
-    so the EMS Task is the only Task. A local deployment defaults to the direct RAN Agent hop.
+    A vendor-EMS deployment defaults to the EMS hop: the OSS Agent is the only client layer, so
+    the EMS Task is the only Task. An external direct deployment defaults to the direct hop.
     """
     explicit = _env_value(values, PURE_HOP_ENV_KEY, "").strip().lower()
     if explicit:
@@ -380,9 +367,9 @@ def _pure_message_mode(values: dict[str, str | None]) -> str:
     """Resolve the pure A2A RPC method, rejecting an unsupported value.
 
     ``auto`` is the default: the client picks the method from the peer AgentCard's streaming
-    capability, so a local RAN Agent streams and a peer without streaming support gets
-    ``message/send``. ``send``/``stream`` exist only as explicit conformance overrides; the
-    deployment transport no longer decides this hop.
+    capability, so a streaming peer uses the live event stream and a peer without streaming
+    support gets ``message/send``. ``send``/``stream`` exist only as explicit conformance
+    overrides; the deployment transport no longer decides this hop.
     """
     value = _env_value(values, PURE_MESSAGE_MODE_ENV_KEY, DEFAULT_PURE_MESSAGE_MODE).lower()
     if value not in SUPPORTED_PURE_MESSAGE_MODES:
@@ -673,9 +660,6 @@ class SampleConfig:
             state.
         llm_timeout_seconds: Live LLM budget of one call (SDK structured call or ADK turn), in seconds.
         llm_max_attempts: Live SDK LLM attempt limit per retryable step.
-        task_db_path: SQLite path of the persisted A2A Task store; a relative value resolves
-            against the sample root. ``None`` keeps the in-memory store (tests and ephemeral
-            runs).
         client_db_path: SQLite path of the client conversation/run store; a relative value
             resolves against the sample root. ``None`` keeps the client state in memory only.
         client_memory_turns: Recent conversation turns injected into the next run's prompts.
@@ -684,16 +668,12 @@ class SampleConfig:
         client_min_throughput_mbps: Lowest guaranteed throughput the client accepts without a
             human; ``None`` means no floor.
         runs_dir: directory of run transcripts, EMS wire logs and the UI history.
-        pure_hop: hop of a standard A2A request (``direct`` local RAN Agent / ``ems`` vendor direct).
+        pure_hop: hop of a standard A2A request (``direct`` external A2A server / ``ems`` vendor).
         auth_token: bearer token required by the Web UI API; empty keeps it open
             (loopback-only deployments).
-        server_auth_token: bearer token the client presents to the A2A server and the server
-            requires on every route except its AgentCard and health endpoints; empty keeps the
-            server open (loopback-only deployments).
-        protocol_mode: server-side mode of the single-agent server (``a2a-t`` / ``a2a`` / ``both``).
-        trace_url: cross-process trace endpoint of the server hop; empty disables HTTP tracing.
-        trace_token: token the UI trace endpoint validates; empty disables authenticated tracing.
-        trace_dir: CLI fallback: write ``<dir>/<runId>/server-trace.jsonl`` instead of HTTP.
+        server_auth_token: bearer token the client presents to a direct-discovery A2A server;
+            empty sends no Authorization header.
+        protocol_mode: interaction protocol mode (``a2a-t`` / ``a2a`` / ``both``).
         task_retention_days: recovery window of a ``running`` run whose owning process died; an
             older snapshot is marked interrupted instead of being resumed.
         ems_a2a_base: full A2A surface URL of a vendor EMS (``.../a2a/json``); required by the
@@ -714,14 +694,8 @@ class SampleConfig:
         ems_send_timeout: budget of one ``message:send`` (Create / Modify / answer); the vendor's
             Create has been observed at 200+ seconds.
         ems_poll_interval: seconds between task polls while waiting for a terminal state.
-        ems_region: region the vendor EMS serves; when set, ``--ems`` overrides the scenario
-            region with it.
+        ems_region: region the vendor EMS serves; when set, it overrides the scenario region.
         ems_wire_log: whether the raw EMS exchange is written to ``wire.jsonl``.
-        planner_model: LangChain model id of the server's LangGraph planner.
-        planner_api_base: OpenAI-compatible endpoint of the planner.
-        planner_api_key: API key of the planner endpoint.
-        planner_timeout_seconds: per-call planner budget.
-        planner_max_steps: LangGraph recursion limit of one execution.
         langfuse_public_key: Langfuse public key; with the secret key it enables the client export.
         langfuse_secret_key: Langfuse secret key; never logged or traced.
         langfuse_base_url: Langfuse Cloud or self-hosted API base URL; may point at a reporting
@@ -771,7 +745,6 @@ class SampleConfig:
     llm_timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS
     llm_max_attempts: int = DEFAULT_LLM_MAX_ATTEMPTS
     manual_decision_timeout_seconds: float = DEFAULT_MANUAL_DECISION_TIMEOUT_SECONDS
-    task_db_path: str | None = None
     client_db_path: str | None = None
     client_memory_turns: int = DEFAULT_CLIENT_MEMORY_TURNS
     adk_session_retention_days: int = DEFAULT_ADK_SESSION_RETENTION_DAYS
@@ -782,9 +755,6 @@ class SampleConfig:
     auth_token: str = ""
     server_auth_token: str = ""
     protocol_mode: str = PROTOCOL_A2A_T
-    trace_url: str = ""
-    trace_token: str = ""
-    trace_dir: str = ""
     task_retention_days: int = DEFAULT_TASK_RETENTION_DAYS
     ems_a2a_base: str = ""
     ems_token_url: str = ""
@@ -799,11 +769,6 @@ class SampleConfig:
     ems_poll_interval: float = DEFAULT_EMS_POLL_INTERVAL_SECONDS
     ems_region: str = ""
     ems_wire_log: bool = True
-    planner_model: str = ""
-    planner_api_base: str = ""
-    planner_api_key: str = ""
-    planner_timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS
-    planner_max_steps: int = DEFAULT_PLANNER_MAX_STEPS
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_base_url: str = DEFAULT_LANGFUSE_BASE_URL
@@ -859,7 +824,7 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
         )
     if pure_hop == PURE_HOP_DIRECT and discovery == DISCOVERY_EMS:
         raise ValueError(
-            f"{PURE_HOP_ENV_KEY}=direct is the local RAN Agent hop and cannot be combined with "
+            f"{PURE_HOP_ENV_KEY}=direct is the external A2A hop and cannot be combined with "
             f"{DISCOVERY_ENV_KEY}=ems; omit the key to call the vendor directly"
         )
     transport = _env_choice(values, TRANSPORT_ENV_KEY, TRANSPORT_WEBHOOK, SUPPORTED_TRANSPORTS)
@@ -924,10 +889,6 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
         SUPPORTED_ADK_OUTPUT_SCHEMA_WITH_TOOLS,
         lower=True,
     )
-    # The ADK model id is a LiteLLM id ("openai/..."); ChatOpenAI takes the bare model id. The
-    # planner keys are independent so a deployment can point the server at a different model.
-    planner_model_default = adk_model_name.removeprefix("openai/")
-
     manual_decision_timeout = _positive_seconds(
         values, MANUAL_DECISION_TIMEOUT_ENV_KEY, DEFAULT_MANUAL_DECISION_TIMEOUT_SECONDS
     )
@@ -973,7 +934,6 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
         llm_timeout_seconds=_positive_seconds(values, LLM_TIMEOUT_ENV_KEY, DEFAULT_LLM_TIMEOUT_SECONDS),
         llm_max_attempts=_llm_max_attempts(values),
         manual_decision_timeout_seconds=manual_decision_timeout,
-        task_db_path=_resolved_optional_path(values, TASK_DB_ENV_KEY),
         client_db_path=_resolved_optional_path(values, CLIENT_DB_ENV_KEY),
         client_memory_turns=_non_negative_int(values, CLIENT_MEMORY_TURNS_ENV_KEY, DEFAULT_CLIENT_MEMORY_TURNS),
         adk_session_retention_days=_positive_int(
@@ -986,9 +946,6 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
         auth_token=_env_value(values, AUTH_TOKEN_ENV_KEY, "").strip(),
         server_auth_token=_env_value(values, SERVER_AUTH_TOKEN_ENV_KEY, "").strip(),
         protocol_mode=protocol_mode,
-        trace_url=_env_value(values, TRACE_URL_ENV_KEY, "").strip(),
-        trace_token=_env_value(values, TRACE_TOKEN_ENV_KEY, "").strip(),
-        trace_dir=_env_value(values, TRACE_DIR_ENV_KEY, "").strip(),
         task_retention_days=_positive_int(
             values, TASK_RETENTION_DAYS_ENV_KEY, DEFAULT_TASK_RETENTION_DAYS
         ),
@@ -1004,11 +961,6 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
         ems_send_timeout=_positive_seconds(values, EMS_SEND_TIMEOUT_ENV_KEY, DEFAULT_EMS_SEND_TIMEOUT_SECONDS),
         ems_region=_env_value(values, EMS_REGION_ENV_KEY, "").strip(),
         ems_wire_log=_env_bool(values, EMS_WIRE_LOG_ENV_KEY, True),
-        planner_model=_env_value(values, PLANNER_MODEL_ENV_KEY, planner_model_default),
-        planner_api_base=_env_value(values, PLANNER_API_BASE_ENV_KEY, adk_model_api_base),
-        planner_api_key=_env_value(values, PLANNER_API_KEY_ENV_KEY, adk_model_api_key),
-        planner_timeout_seconds=_positive_seconds(values, PLANNER_TIMEOUT_ENV_KEY, DEFAULT_LLM_TIMEOUT_SECONDS),
-        planner_max_steps=_positive_int(values, PLANNER_MAX_STEPS_ENV_KEY, DEFAULT_PLANNER_MAX_STEPS),
         langfuse_public_key=_langfuse_key(values, LANGFUSE_PUBLIC_KEY_ENV_KEY),
         langfuse_secret_key=_langfuse_key(values, LANGFUSE_SECRET_KEY_ENV_KEY),
         langfuse_base_url=_env_value(values, LANGFUSE_BASE_URL_ENV_KEY, DEFAULT_LANGFUSE_BASE_URL).rstrip("/"),

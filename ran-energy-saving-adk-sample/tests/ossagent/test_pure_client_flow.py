@@ -553,7 +553,7 @@ def test_an_unlabelled_question_uses_the_answered_count_as_its_round() -> None:
 
 
 def test_a_served_area_question_is_an_information_request() -> None:
-    """The reference server asks which region it should serve; that asks for one value."""
+    """The peer asks which region it should serve; that asks for one value."""
     event = {
         "text": "The requested area is not served. Please choose the area.",
         "metadata": {"pure": {"kind": "negotiation", "phase": "region"}},

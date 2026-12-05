@@ -136,9 +136,9 @@ def _baseline_continuable(
     for the same acceptance evidence as the ``accepted`` stage. That is robustness against a
     vendor defect, not a change of our own contract.
 
-    A pure request on the local hop addresses the local reference server directly; that server
-    owns the Task, so there is no downstream binding to wait for. A proxy topology still surfaces
-    its downstream failure through ``run.error``, which the caller checks separately.
+    A pure request on the direct hop addresses the A2A server directly; that server owns the
+    Task, so there is no downstream binding to wait for. A proxy topology still surfaces its
+    downstream failure through ``run.error``, which the caller checks separately.
     """
     if not run.remote_task_id or not run.remote_context_id:
         return False

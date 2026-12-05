@@ -2013,8 +2013,8 @@ async def test_webhook_transport_keeps_asking_for_an_immediate_reply_on_a_contin
 async def test_webhook_transport_does_not_reregister_push_on_a_task_continuation() -> None:
     """A follow-up must not re-register: the vendor EMS rejects a second config for the Task.
 
-    The local reference server now mirrors that single, immutable config, so a Modify send that
-    carried the registration again would fail with ``Config already exist``.
+    A direct A2A server keeps one immutable config per Task, so a Modify send that carried the
+    registration again would fail with ``Config already exist``.
     """
     message = Message(message_id="msg-1", role=Role.ROLE_AGENT, context_id=CONTEXT_ID)
     message.parts.add(text="updated plan")
@@ -2250,7 +2250,7 @@ async def test_real_sdk_client_runs_the_information_flow_offline(
 ) -> None:
     """The flow works with the real A2ATClient and the scripted LLM (no network)."""
     from a2a_t.client.a2at_client import A2ATClient
-    from testing.mock_ran_agent.server_app import prepare_sdk_env_path
+    from tests.support.sdk_env import prepare_sdk_env_path
 
     from tests.support.scripted_llm import register_scripted_provider
     from tests.support.traced_scripted import register_traced_scripted_provider

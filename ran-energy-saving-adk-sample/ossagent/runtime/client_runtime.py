@@ -862,10 +862,10 @@ async def build_client_runtime(
             # the traceparent header) for the wire inspector.
             event_hooks={"request": [inject_outgoing, wire_log.record_request]},
         )
-        # Pick the RPC method from the peer's AgentCard, not from the deployment transport: the
-        # local RAN Agent advertises streaming and benefits from the live event stream, while a
-        # peer without streaming support gets one non-streaming ``message/send``. ``send`` remains
-        # an explicit conformance override for tests.
+        # Pick the RPC method from the peer's AgentCard, not from the deployment transport: a
+        # streaming peer benefits from the live event stream, while a peer without streaming
+        # support gets one non-streaming ``message/send``. ``send`` remains an explicit
+        # conformance override for tests.
         streaming = transport == TRANSPORT_SSE
         if protocol == PROTOCOL_PURE:
             if config.pure_message_mode == PURE_MESSAGE_SEND:

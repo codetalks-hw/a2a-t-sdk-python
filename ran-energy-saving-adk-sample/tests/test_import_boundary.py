@@ -2,8 +2,7 @@
 
 The OSS Agent (``ossagent``), the shared infrastructure (``shared``) and the shared protocol
 vocabulary (``protocol``) must not load the testing surrounds (``testing``) or the Web UI
-(``web``) at import time. The reference server and the tester may depend on the product, never the
-other way around.
+(``web``) at import time. The tester may depend on the product, never the other way around.
 """
 
 from __future__ import annotations
@@ -26,14 +25,6 @@ _PRODUCT_MODULES = (
     "shared.sdk_env",
     "shared.traced_llm",
 )
-
-_REFERENCE_MODULES = (
-    "testing.mock_ran_agent.pre_task_negotiation",
-    "testing.mock_ran_agent.negotiation_policy",
-    "testing.mock_ran_agent.server_app",
-    "testing.mock_ran_agent.server_executor",
-)
-
 
 def _child_env() -> dict[str, str]:
     """Return the process environment with the sample root on ``PYTHONPATH``."""
@@ -106,45 +97,6 @@ print("business-contract-ok")
     result = _run(script)
     assert result.returncode == 0, result.stderr or result.stdout
     assert "business-contract-ok" in result.stdout
-
-
-def test_the_reference_server_imports_without_the_web_host() -> None:
-    """The reference server is usable on its own; it must not pull in the Web UI."""
-    script = """
-import importlib
-import sys
-
-for name in {modules!r}:
-    importlib.import_module(name)
-
-loaded = sorted(module for module in sys.modules if module == "web" or module.startswith("web."))
-assert not loaded, loaded
-print("reference-ok")
-""".format(modules=list(_REFERENCE_MODULES))
-    result = _run(script)
-    assert result.returncode == 0, result.stderr or result.stdout
-    assert "reference-ok" in result.stdout
-
-
-def test_the_pure_a2a_agent_source_does_not_import_the_a2a_t_sdk() -> None:
-    """The standard A2A agent is an independent implementation, not an A2A-T SDK wrapper."""
-    import ast
-
-    for relative in (
-        "testing/mock_ran_agent/ems_knowledge.py",
-        "testing/mock_ran_agent/pure_agent.py",
-    ):
-        tree = ast.parse((PROJECT_ROOT / relative).read_text(encoding="utf-8"))
-        imported: list[str] = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                imported.append(node.module)
-            elif isinstance(node, ast.Import):
-                imported.extend(alias.name for alias in node.names)
-        forbidden = sorted(
-            name for name in imported if name == "a2a_t" or name.startswith("a2a_t.")
-        )
-        assert not forbidden, f"{relative} imports the A2A-T SDK: {forbidden}"
 
 
 def test_the_runtime_requires_a_run_catalog() -> None:

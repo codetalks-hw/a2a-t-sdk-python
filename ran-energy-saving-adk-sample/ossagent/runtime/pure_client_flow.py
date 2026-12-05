@@ -48,8 +48,8 @@ _NEGOTIATION_KINDS: frozenset[str] = frozenset({"information", "target", "feasib
 #: ``pure.phase`` values that describe the relay hop rather than the negotiation itself.
 _RELAY_PHASES: frozenset[str] = frozenset({"question", "answer"})
 
-#: ``pure.phase`` values that ask for one information item. ``region`` is the reference server's
-#: served-area question: it asks the client to name the region, which is an information request.
+#: ``pure.phase`` values that ask for one information item. ``region`` is the peer's served-area
+#: question: it asks the client to name the region, which is an information request.
 _QUESTION_PHASES: frozenset[str] = frozenset({"region"})
 
 #: Prefixes of the downstream's success copy. A real EMS reports a completed Create/Modify as a
@@ -484,8 +484,8 @@ def _positive_int(value: object, default: int) -> int:
 def pure_negotiation_kind(pure: Mapping[str, object]) -> str:
     """Return the negotiation kind of one sample-local ``pure`` metadata blob.
 
-    ``negotiationKind`` is the explicit tag a forwarding peer forwards from its downstream hop. The
-    local RAN Agent tags its own questions with ``phase``. A relay only carries
+    ``negotiationKind`` is the explicit tag a forwarding peer forwards from its downstream hop. A
+    direct peer tags its own questions with ``phase``. A relay only carries
     ``phase="question"``/``"answer"``, which describes the hop rather than the negotiation, so it
     falls back to the generic ``information`` kind. A question with no tag at all is likewise a
     request for information, and so is a served-area question, which asks for one item's value.

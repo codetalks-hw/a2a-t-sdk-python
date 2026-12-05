@@ -622,7 +622,7 @@ def create_app(
             ``("a2a-t", "pure")`` exposes both request forms of the same agent.
         ems_enabled: whether the deployment talks to the vendor EMS; when ``None``, the process
             discovery mode decides. It selects each protocol's default hop (A2A-T and standard
-            A2A both direct to the EMS on a vendor deployment, otherwise to the local RAN Agent).
+            A2A both direct to the EMS on a vendor deployment, otherwise to the external peer).
         tester_prompt_client: optional SDK prompt client injected into the tester's SDK stages
             (tests use a fake; production builds the real client lazily).
 
@@ -678,7 +678,7 @@ def create_app(
         default_discovery, SUPPORTED_DISCOVERY_MODES, config_discovery, "discovery"
     )
     # One agent serves both request forms, but the deployment decides the hop: A2A-T calls the
-    # vendor EMS directly (or discovers the local RAN Agent), while standard A2A does the same.
+    # vendor EMS directly (or discovers an external A2A server), while standard A2A does the same.
     # The hop is deployment-level and validated at startup.
     resolved_ems = (config.discovery == DISCOVERY_EMS) if ems_enabled is None else ems_enabled
     pure_hop_ems = config.pure_hop == PURE_HOP_EMS
@@ -695,8 +695,8 @@ def create_app(
         },
         PROTOCOL_PURE: {
             "discovery": DISCOVERY_EMS if pure_hop_ems else DISCOVERY_DIRECT,
-            # Both hops follow the deployment transport: the mock RAN Agent and the vendor EMS
-            # both push status updates over webhook.
+            # Both hops follow the deployment transport: the RAN peer pushes status updates
+            # over webhook.
             "transport": resolved_default_transport,
         },
     }
@@ -866,7 +866,7 @@ def create_app(
                     name: _scenario_request(resolved_catalog, name, config.language) for name in active_scenarios
                 },
                 # The presentation can list running Tasks only when the client talks to the real
-                # EMS; a direct local server has no vendor task list endpoint.
+                # EMS; a direct external server has no vendor task list endpoint.
                 "emsTasksEnabled": config.discovery == DISCOVERY_EMS,
                 "modifyRequest": _modify_request(config, config.language),
                 "modes": list(UI_MODES),

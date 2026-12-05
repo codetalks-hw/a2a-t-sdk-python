@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import json
 import os
 import subprocess
 import sys
@@ -23,10 +22,10 @@ from shared.run_constants import (
 )
 
 
-def test_write_run_env_points_both_processes_at_the_task_database(
+def test_write_run_env_points_the_ui_at_the_client_database(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The server writes and the UI reads the same absolute SQLite task store."""
+    """The Web UI reads one absolute SQLite client store."""
     monkeypatch.setattr(run_demo, "RUN_DIR", tmp_path)
     env_path = run_demo._write_run_env(
         source=None,
@@ -35,17 +34,11 @@ def test_write_run_env_points_both_processes_at_the_task_database(
         discovery="direct",
         transport="sse",
         webhook_port=0,
-        server_host="127.0.0.1",
-        server_port=8000,
     )
 
     values = dotenv_values(env_path)
-    task_db = Path(str(values["A2AT_SAMPLE_TASK_DB"]))
     client_db = Path(str(values["A2AT_SAMPLE_CLIENT_DB"]))
 
-    assert task_db.is_absolute()
-    assert task_db == run_demo.TASK_DB_PATH
-    assert task_db.name == "task-status.sqlite3"
     assert client_db.is_absolute()
     assert client_db == run_demo.CLIENT_DB_PATH
     assert client_db.name == "client-state.sqlite3"
@@ -65,8 +58,6 @@ def test_write_run_env_carries_the_pure_message_mode_override(
         discovery="ems",
         transport="webhook",
         webhook_port=9001,
-        server_host="127.0.0.1",
-        server_port=8000,
         protocol="both",
         pure_message_mode="stream",
     )
@@ -75,11 +66,7 @@ def test_write_run_env_carries_the_pure_message_mode_override(
 
 
 def test_write_run_env_keeps_ems_discovery_for_pure_ems(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """pure + EMS must keep ems discovery; the direct URL stays the local RAN fallback.
-
-    The UI pins ``A2AT_SAMPLE_DIRECT_SERVER_URL`` to the vendor endpoint for a direct hop, so the
-    value written here must not silently point at the UI callback port.
-    """
+    """pure + EMS must keep ems discovery without inventing a local direct endpoint."""
     monkeypatch.setattr(run_demo, "RUN_DIR", tmp_path)
     env_path = run_demo._write_run_env(
         source=None,
@@ -88,15 +75,13 @@ def test_write_run_env_keeps_ems_discovery_for_pure_ems(monkeypatch: pytest.Monk
         discovery="ems",
         transport="webhook",
         webhook_port=9001,
-        server_host="127.0.0.1",
-        server_port=8000,
         protocol="pure",
     )
 
     values = dotenv_values(env_path)
     assert values["A2AT_SAMPLE_DISCOVERY"] == "ems"
     assert values["A2AT_SAMPLE_TRANSPORT"] == "webhook"
-    assert values["A2AT_SAMPLE_DIRECT_SERVER_URL"] == "http://127.0.0.1:8000"
+    assert "A2AT_SAMPLE_DIRECT_SERVER_URL" not in values
 
 
 def test_run_state_and_data_directories_are_configurable(tmp_path: Path) -> None:
@@ -112,7 +97,7 @@ def test_run_state_and_data_directories_are_configurable(tmp_path: Path) -> None
         [
             sys.executable,
             "-c",
-            "import run_demo as m; print(m.RUN_DIR); print(m.RUNS_DIR); print(m.TASK_DB_PATH)",
+            "import run_demo as m; print(m.RUN_DIR); print(m.RUNS_DIR); print(m.CLIENT_DB_PATH)",
         ],
         env=env,
         capture_output=True,
@@ -123,7 +108,7 @@ def test_run_state_and_data_directories_are_configurable(tmp_path: Path) -> None
 
     assert Path(lines[0]) == tmp_path / "state"
     assert Path(lines[1]) == tmp_path / "data"
-    assert Path(lines[2]) == tmp_path / "data" / "task-status.sqlite3"
+    assert Path(lines[2]) == tmp_path / "data" / "client-state.sqlite3"
 
 
 def test_ui_port_default_reads_the_env_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -181,13 +166,9 @@ def test_parser_transport_reads_the_env_file(monkeypatch: pytest.MonkeyPatch) ->
     assert parser.parse_args([]).transport == "sse"
 
 
-def test_discovery_ems_without_the_ems_flag_is_rejected() -> None:
-    """Otherwise the launcher starts a local server the client never uses."""
-    parser = run_demo._build_parser()
-    args = parser.parse_args(["--discovery", "ems"])
-
-    with pytest.raises(SystemExit):
-        run_demo._validate_run_args(args, parser)
+def test_parser_defaults_to_ems_discovery() -> None:
+    """The sample is an EMS client; direct discovery is the explicit external-server path."""
+    assert run_demo._build_parser().parse_args([]).discovery == "ems"
 
 
 def test_parser_uses_the_configured_ui_port_default() -> None:
@@ -204,166 +185,6 @@ def test_parser_uses_the_configured_ui_host_default() -> None:
 
     assert parser.parse_args([]).ui_host == "0.0.0.0"
     assert parser.parse_args(["--ui-host", "127.0.0.1"]).ui_host == "127.0.0.1"
-
-
-def test_server_trace_env_targets_the_ui_endpoint_or_the_cli_file() -> None:
-    """``--ui`` posts to the UI with a local token; the CLI writes the per-run JSONL file."""
-    ui_env = run_demo._server_trace_env(ui=True, ui_port=18080)
-
-    assert ui_env["A2AT_SAMPLE_TRACE_URL"] == "http://127.0.0.1:18080"
-    assert ui_env["A2AT_SAMPLE_TRACE_TOKEN"]
-
-    cli_env = run_demo._server_trace_env(ui=False, ui_port=18080)
-
-    assert "A2AT_SAMPLE_TRACE_URL" not in cli_env
-    assert Path(cli_env["A2AT_SAMPLE_TRACE_DIR"]) == run_demo.CASE_DIR / "runs"
-
-
-def test_server_trace_env_reuses_a_supplied_token() -> None:
-    """A reused keep-alive server keeps its recorded token, so the UI accepts its spans."""
-    reused = run_demo._server_trace_env(ui=True, ui_port=18080, trace_token="recorded-token")
-
-    assert reused["A2AT_SAMPLE_TRACE_TOKEN"] == "recorded-token"
-    fresh = run_demo._server_trace_env(ui=True, ui_port=18080)
-    assert fresh["A2AT_SAMPLE_TRACE_TOKEN"] != "recorded-token"
-    assert len(fresh["A2AT_SAMPLE_TRACE_TOKEN"]) == 32
-
-
-def test_state_round_trip_records_the_run_metadata(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """The PID file carries the mode/language/token a later launch needs to decide reuse."""
-    pid_file = tmp_path / "pids.json"
-    monkeypatch.setattr(run_demo, "PID_FILE", pid_file)
-
-    run_demo._save_state(
-        [11, 12],
-        model_mode="live",
-        language="en-US",
-        trace_token="tok",
-        trace_url="http://127.0.0.1:8080",
-        ui_port=8080,
-    )
-
-    state = run_demo._load_state()
-    assert state == {
-        "pids": [11, 12],
-        "model_mode": "live",
-        "language": "en-US",
-        "protocol_mode": "a2a-t",
-        "trace_token": "tok",
-        "trace_url": "http://127.0.0.1:8080",
-        "ui_port": 8080,
-    }
-    assert run_demo._load_pids() == [11, 12]
-
-
-def test_state_file_is_written_owner_only(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    """The PID file carries the local trace token, so it must be ``0600`` like the SDK ``.env``."""
-    pid_file = tmp_path / "pids.json"
-    monkeypatch.setattr(run_demo, "PID_FILE", pid_file)
-    chmod_calls: list[tuple[str, int]] = []
-    monkeypatch.setattr(run_demo.os, "chmod", lambda path, mode: chmod_calls.append((str(path), mode)))
-
-    run_demo._save_state([1], model_mode="live", language="en-US", trace_token="tok")
-
-    assert chmod_calls == [(str(pid_file), 0o600)]
-
-
-def test_state_loader_accepts_the_legacy_pid_only_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """An older ``{"pids": [...]}`` file still stops, but carries no reusable metadata."""
-    pid_file = tmp_path / "pids.json"
-    pid_file.write_text(json.dumps({"pids": [7, "8", "nope"]}), encoding="utf-8")
-    monkeypatch.setattr(run_demo, "PID_FILE", pid_file)
-
-    assert run_demo._load_state() == {"pids": [7, "8", "nope"]}
-    assert run_demo._load_pids() == [7, 8]
-
-
-def test_state_loader_ignores_a_corrupt_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    pid_file = tmp_path / "pids.json"
-    pid_file.write_text("not-json", encoding="utf-8")
-    monkeypatch.setattr(run_demo, "PID_FILE", pid_file)
-
-    assert run_demo._load_state() == {}
-    assert run_demo._load_pids() == []
-
-
-class TestServerReuseDecision:
-    """The launcher may only reuse a listening server with the requested configuration."""
-
-    #: Metadata of a compatible, UI-mode keep-alive record.
-    STATE: dict[str, object] = {
-        "pids": [11, 12],
-        "model_mode": "live",
-        "language": "en-US",
-        "trace_token": "tok",
-        "trace_url": "http://127.0.0.1:8080",
-        "ui_port": 8080,
-    }
-
-    def decide(self, **overrides: Any) -> str:
-        """Call the reuse decision with a compatible UI-mode request by default."""
-        params: dict[str, Any] = {
-            "port_open": True,
-            "state": self.STATE,
-            "language": "en-US",
-            "ui": True,
-            "trace_url": "http://127.0.0.1:8080",
-            "ui_port": 8080,
-        }
-        params.update(overrides)
-        return run_demo._server_reuse_decision(**params)
-
-    def test_nothing_listening_starts(self) -> None:
-        assert self.decide(port_open=False) == run_demo.REUSE_START
-
-    def test_matching_metadata_reuses_the_process(self) -> None:
-        assert self.decide() == run_demo.REUSE_REUSE
-
-    def test_language_mismatch_restarts(self) -> None:
-        assert self.decide(state={**self.STATE, "language": "zh-CN"}) == run_demo.REUSE_RESTART
-
-    def test_protocol_mode_mismatch_restarts(self) -> None:
-        """A pure-only server cannot serve the A2A-T switch of a ``both`` launch."""
-        assert (
-            self.decide(state={**self.STATE, "protocol_mode": "pure"}, protocol_mode="a2a-t") == run_demo.REUSE_RESTART
-        )
-        assert (
-            self.decide(state={**self.STATE, "protocol_mode": "a2a-t"}, protocol_mode="both") == run_demo.REUSE_RESTART
-        )
-
-    def test_legacy_record_defaults_to_a2a_t(self) -> None:
-        """Records written before the switch existed are A2A-T deployments."""
-        legacy = {key: value for key, value in self.STATE.items() if key != "protocol_mode"}
-        assert self.decide(state=legacy) == run_demo.REUSE_REUSE
-
-    def test_trace_url_mismatch_restarts(self) -> None:
-        """A server pointed at another UI port would post its spans to the wrong process."""
-        assert self.decide(trace_url="http://127.0.0.1:9090", ui_port=8080) == run_demo.REUSE_RESTART
-
-    def test_ui_port_mismatch_restarts(self) -> None:
-        assert self.decide(ui_port=9090) == run_demo.REUSE_RESTART
-
-    def test_legacy_record_without_a_trace_url_restarts(self) -> None:
-        legacy = {key: value for key, value in self.STATE.items() if key != "trace_url"}
-        assert self.decide(state=legacy) == run_demo.REUSE_RESTART
-
-    def test_ui_run_restarts_a_cli_keep_alive_server(self) -> None:
-        """A CLI server records spans to a file; the UI would get no server trace."""
-        assert self.decide(state={**self.STATE, "trace_token": ""}) == run_demo.REUSE_RESTART
-
-    def test_cli_run_restarts_a_ui_keep_alive_server(self) -> None:
-        """A UI server posts spans to its UI; the CLI runs cannot consume them."""
-        assert self.decide(ui=False, trace_url="", ui_port=None) == run_demo.REUSE_RESTART
-
-    def test_legacy_record_without_metadata_restarts(self) -> None:
-        assert self.decide(state={"pids": [11]}) == run_demo.REUSE_RESTART
-
-    def test_foreign_listener_is_refused(self) -> None:
-        """A port with no PID record is not ours: refuse instead of assuming a mode."""
-        assert self.decide(state={}) == run_demo.REUSE_REFUSE
 
 
 def test_stop_pids_does_not_count_already_exited_processes(
@@ -396,9 +217,7 @@ def test_probe_host_maps_wildcard_binds_to_loopback() -> None:
         ("python -m web.serve --env-file C:/elsewhere/adk/.env --port 8080", False),
         # managed child without the instance marker cannot be proven ours
         ("python -m web.serve --port 8080", False),
-        # an older launcher served the UI itself; the port it was started with is the proof
-        ("python -m run_demo --ui --ui-port 8080", True),
-        ("python -m run_demo --ui --ui-port 8084", False),
+        # a launcher that is not serving the UI is never the ownership proof
         ("python run_demo.py --ui", False),
         ("python -m run_demo --scenario night", False),
         ("nginx -g daemon off;", False),
@@ -416,125 +235,6 @@ def test_instance_ui_requires_proof_of_ownership(
     )
 
     assert run_demo._is_instance_ui(1234, 8080) is expected
-
-
-def test_instance_child_only_restarts_a_child_of_this_instance(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Starting the UI replaces our stale child, never another instance's live one."""
-    monkeypatch.setattr(run_demo, "RUN_DIR", tmp_path)
-    monkeypatch.setattr(
-        run_demo,
-        "_process_command_line",
-        lambda pid: f"python -m web.serve --env-file {tmp_path / '.env'}",
-    )
-    assert run_demo._is_instance_child(111, run_demo.UI_MODULE, 8080) is True
-
-    monkeypatch.setattr(
-        run_demo,
-        "_process_command_line",
-        lambda pid: f"python -m web.serve --env-file {tmp_path}/../other/.env",
-    )
-    assert run_demo._is_instance_child(111, run_demo.UI_MODULE, 8080) is False
-
-    # A background module carries no instance marker on its command line; the module name is the
-    # only check available, and an occupied port there is a real conflict.
-    monkeypatch.setattr(run_demo, "_process_command_line", lambda pid: "python -m testing.mock_ran_agent.server_app")
-    assert run_demo._is_instance_child(111, run_demo.SERVER_MODULE, 8000) is True
-
-
-def test_reclaim_is_opt_in_and_leaves_our_orphan_running(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """``--stop`` alone never scans the recorded port; it names the orphan instead."""
-    killed: list[list[int]] = []
-    monkeypatch.setattr(run_demo, "_listener_pids", lambda port: [111])
-    monkeypatch.setattr(run_demo, "_is_instance_ui", lambda pid, port: True)
-    monkeypatch.setattr(run_demo, "_stop_pids", lambda pids: killed.append(pids) or len(pids))
-
-    assert run_demo._reclaim_recorded_ui(8080, explicit=False) == 0
-
-    assert killed == []
-    assert "--reclaim-port" in capsys.readouterr().out
-
-
-def test_reclaim_stops_this_instances_orphan_when_asked(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """``--stop --reclaim-port`` frees the port from an orphan this instance owns."""
-    killed: list[list[int]] = []
-    monkeypatch.setattr(run_demo, "_listener_pids", lambda port: [111, 222])
-    monkeypatch.setattr(run_demo, "_is_instance_ui", lambda pid, port: pid == 222)
-    monkeypatch.setattr(run_demo, "_stop_pids", lambda pids: killed.append(pids) or len(pids))
-
-    assert run_demo._reclaim_recorded_ui(8080, explicit=True) == 1
-
-    assert killed == [[222]]
-    assert "reclaimed 1 orphaned Web UI process(es) on port 8080 (pid 222)" in capsys.readouterr().out
-
-
-def test_reclaim_never_stops_another_instances_ui(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The field incident: the recorded port was held by another instance's Web UI."""
-    killed: list[list[int]] = []
-    monkeypatch.setattr(run_demo, "_listener_pids", lambda port: [222])
-    monkeypatch.setattr(run_demo, "_is_instance_ui", lambda pid, port: False)
-    monkeypatch.setattr(run_demo, "_stop_pids", lambda pids: killed.append(pids) or len(pids))
-
-    assert run_demo._reclaim_recorded_ui(8080, explicit=True) == 0
-
-    assert killed == []
-    assert "does not own" in capsys.readouterr().out
-
-
-def test_stop_leaves_another_instances_web_ui_running(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Field regression 2026-11-26: a 8084 ``--stop`` killed the 8080 instance's Web UI.
-
-    The recorded state pointed at a port another instance's ``web.serve`` was holding; a
-    default ``--stop`` must stop only its own recorded PIDs and report the foreign listener.
-    """
-    run_dir = tmp_path / "state"
-    run_dir.mkdir()
-    monkeypatch.setattr(run_demo, "RUN_DIR", run_dir)
-    monkeypatch.setattr(run_demo, "PID_FILE", run_dir / "pids.json")
-    run_demo._write_state({"pids": [111], "ui_port": 8080})
-    monkeypatch.setattr(run_demo, "_pid_alive", lambda pid: False)
-    monkeypatch.setattr(run_demo, "_port_open", lambda port, *a, **k: port == 8080)
-    monkeypatch.setattr(run_demo, "_listener_pids", lambda port: [222] if port == 8080 else [])
-    monkeypatch.setattr(
-        run_demo,
-        "_process_command_line",
-        lambda pid: "python -m web.serve --env-file C:/elsewhere/adk/.env --port 8080",
-    )
-    stopped: list[int] = []
-    monkeypatch.setattr(run_demo, "_stop_pids", lambda pids: stopped.extend(pids) or 0)
-    env_file = tmp_path / "source.env"
-    env_file.write_text("A2AT_LANGUAGE=en-US\n", encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["run_demo.py", "--env-file", str(env_file), "--stop"])
-
-    assert run_demo.main() == 0
-
-    assert 222 not in stopped
-    out = capsys.readouterr().out
-    assert "does not own" in out
-    assert "reclaimed" not in out
-
-
-def test_reclaim_port_requires_stop(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """``--reclaim-port`` on its own is a usage error, not a silent no-op."""
-    env_file = tmp_path / "source.env"
-    env_file.write_text("A2AT_LANGUAGE=en-US\n", encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["run_demo.py", "--env-file", str(env_file), "--reclaim-port"])
-
-    with pytest.raises(SystemExit) as exit_info:
-        run_demo.main()
-
-    assert exit_info.value.code == 2
 
 
 def test_web_serve_parser_accepts_the_launcher_arguments(tmp_path: Path) -> None:
@@ -585,8 +285,6 @@ def test_write_run_env_anchors_relative_webhook_tls_paths_to_the_sample_root(
         discovery="ems",
         transport="webhook",
         webhook_port=9000,
-        server_host="127.0.0.1",
-        server_port=8000,
     )
 
     values = dotenv_values(env_path)
@@ -614,8 +312,6 @@ def test_write_run_env_anchors_a_relative_ca_bundle_to_the_sample_root(
         discovery="direct",
         transport="sse",
         webhook_port=0,
-        server_host="127.0.0.1",
-        server_port=8000,
     )
 
     values = dotenv_values(env_path)
@@ -669,8 +365,6 @@ def test_write_run_env_carries_the_langfuse_keys(monkeypatch: pytest.MonkeyPatch
         discovery="ems",
         transport="webhook",
         webhook_port=9000,
-        server_host="127.0.0.1",
-        server_port=8000,
     )
 
     values = dotenv_values(env_path)
@@ -698,8 +392,6 @@ def test_write_run_env_lets_the_shell_override_the_webhook_callback(
         discovery="ems",
         transport="webhook",
         webhook_port=9000,
-        server_host="127.0.0.1",
-        server_port=8000,
     )
 
     assert dotenv_values(env_path)["A2AT_SAMPLE_WEBHOOK_PUBLIC_URL"] == ("https://example.test:9001/webhook")
@@ -729,8 +421,6 @@ def test_write_run_env_lets_the_shell_override_the_model_keys(monkeypatch: pytes
         discovery="ems",
         transport="webhook",
         webhook_port=9000,
-        server_host="127.0.0.1",
-        server_port=8000,
     )
 
     values = dotenv_values(env_path)
@@ -886,7 +576,7 @@ def _resolved_config() -> SimpleNamespace:
         adk_model_provider="litellm",
         discovery="ems",
         transport="webhook",
-        pure_hop="oss",
+        pure_hop="ems",
         pure_message_mode="send",
         intent_mode="processed",
         ems_region="A2ATestRegion",
@@ -911,7 +601,6 @@ def _launch_both_ems(
     _FakeChild.started = []
 
     monkeypatch.setattr(run_demo, "RUN_DIR", run_dir)
-    monkeypatch.setattr(run_demo, "PID_FILE", run_dir / "pids.json")
     monkeypatch.setattr(sys, "argv", [
         "run_demo.py",
         "--env-file",
@@ -1004,103 +693,6 @@ def test_both_ems_defaults_to_the_direct_hop_without_the_oss_callback(
     assert ui["A2AT_SAMPLE_DIRECT_SERVER_URL"] == "https://ems.example/a2a/json"
 
 
-def test_local_both_defaults_to_the_direct_ran_hop(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A local ``--protocol both`` deployment keeps the UI as the only agent layer."""
-    env_file = tmp_path / "source.env"
-    env_file.write_text("A2AT_SAMPLE_WEBHOOK_PORT=9000\n", encoding="utf-8")
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    _FakeChild.started = []
-
-    def configure(mp: pytest.MonkeyPatch) -> None:
-        local = _resolved_config()
-        local.discovery = "direct"
-        local.transport = "sse"
-        local.pure_hop = "direct"
-        local.ems_region = None
-        local.ems_a2a_base = ""
-        mp.setattr("shared.config.load_config", lambda **_: local)
-
-    monkeypatch.setattr(run_demo, "RUN_DIR", run_dir)
-    monkeypatch.setattr(run_demo, "PID_FILE", run_dir / "pids.json")
-    monkeypatch.setattr(sys, "argv", [
-        "run_demo.py",
-        "--env-file",
-        str(env_file),
-        "--protocol",
-        "both",
-        "--ui",
-        "--ui-port",
-        "18080",
-    ])
-    monkeypatch.setattr(run_demo, "_preflight", lambda *_: True)
-    monkeypatch.setattr(run_demo, "_warm_live_model", lambda _config: None)
-    monkeypatch.setattr(run_demo, "_port_open", lambda *a, **k: False)
-    monkeypatch.setattr(run_demo, "_wait_port", lambda *a, **k: True)
-    monkeypatch.setattr(run_demo, "_pid_alive", lambda _pid: True)
-    monkeypatch.setattr(run_demo, "_stop_pids", lambda pids: len(pids))
-    monkeypatch.setattr(run_demo.subprocess, "Popen", _FakeChild)
-    configure(monkeypatch)
-
-    code = run_demo.main()
-
-    assert code == 0
-    modules = [str(call["command"][2]) for call in _FakeChild.started]
-    assert "protocol.oss_agent" not in modules
-    assert "testing.mock_ran_agent.server_app" in modules
-    ui = _FakeChild.started[modules.index("web.serve")]["env"]
-    assert ui["A2AT_SAMPLE_PURE_HOP"] == "direct"
-    assert ui["A2AT_SAMPLE_DIRECT_SERVER_URL"] == "http://127.0.0.1:8000"
-
-
-def test_local_run_defaults_to_the_webhook_transport(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The mock RAN Agent pushes status updates, so webhook is the local default as well."""
-    env_file = tmp_path / "source.env"
-    env_file.write_text("A2AT_SAMPLE_WEBHOOK_PORT=9000\n", encoding="utf-8")
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    _FakeChild.started = []
-
-    def configure(mp: pytest.MonkeyPatch) -> None:
-        local = _resolved_config()
-        local.discovery = "direct"
-        local.transport = "webhook"
-        local.pure_hop = "direct"
-        local.ems_region = None
-        local.ems_a2a_base = ""
-        mp.setattr("shared.config.load_config", lambda **_: local)
-
-    monkeypatch.setattr(run_demo, "RUN_DIR", run_dir)
-    monkeypatch.setattr(run_demo, "PID_FILE", run_dir / "pids.json")
-    monkeypatch.setattr(sys, "argv", [
-        "run_demo.py",
-        "--env-file",
-        str(env_file),
-        "--ui",
-        "--ui-port",
-        "18080",
-    ])
-    monkeypatch.setattr(run_demo, "_preflight", lambda *_: True)
-    monkeypatch.setattr(run_demo, "_warm_live_model", lambda _config: None)
-    monkeypatch.setattr(run_demo, "_port_open", lambda *a, **k: False)
-    monkeypatch.setattr(run_demo, "_wait_port", lambda *a, **k: True)
-    monkeypatch.setattr(run_demo, "_pid_alive", lambda _pid: True)
-    monkeypatch.setattr(run_demo, "_stop_pids", lambda pids: len(pids))
-    monkeypatch.setattr(run_demo.subprocess, "Popen", _FakeChild)
-    configure(monkeypatch)
-
-    code = run_demo.main()
-
-    assert code == 0
-    modules = [str(call["command"][2]) for call in _FakeChild.started]
-    command = _FakeChild.started[modules.index("web.serve")]["command"]
-    assert command[command.index("--transport") + 1] == "webhook"
-
-
 def test_both_ems_passes_the_pure_message_mode_override_to_the_ui(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1158,14 +750,13 @@ def _sdk_trace_config(**overrides: Any) -> SimpleNamespace:
     return SimpleNamespace(**values)
 
 
-def test_process_observability_env_is_empty_for_ui_and_server_in_local_mode() -> None:
+def test_process_observability_env_is_empty_in_local_mode() -> None:
     config = _sdk_trace_config()
 
     assert run_demo._process_observability_env(config, "ui") == {}
-    assert run_demo._process_observability_env(config, "server") == {}
 
 
-def test_process_observability_env_uses_a_per_process_service_name_in_both_mode() -> None:
+def test_process_observability_env_uses_the_ui_service_name_in_both_mode() -> None:
     config = _sdk_trace_config(
         trace_source="both",
         langfuse_public_key="pk-lf-test",
@@ -1173,23 +764,20 @@ def test_process_observability_env_uses_a_per_process_service_name_in_both_mode(
     )
 
     ui = run_demo._process_observability_env(config, "ui")
-    server = run_demo._process_observability_env(config, "server")
 
-    # Only the mode and the per-process name travel as env: endpoint, protocol, headers and the
-    # signal switches ride the SDK config object built inside each process.
+    # Only the mode and the process name travel as env: endpoint, protocol, headers and the
+    # signal switches ride the SDK config object built inside the process.
     assert ui == {
         "A2AT_SAMPLE_TRACE_SOURCE": "both",
         "OTEL_SERVICE_NAME": "ran-energy-saving-ui",
-    }
-    assert server == {
-        "A2AT_SAMPLE_TRACE_SOURCE": "both",
-        "OTEL_SERVICE_NAME": "ran-energy-saving-ran-agent",
     }
 
 
 def test_process_observability_env_rejects_an_unknown_process() -> None:
     with pytest.raises(ValueError, match="unknown process"):
         run_demo._process_observability_env(_sdk_trace_config(), "reporter")
+    with pytest.raises(ValueError, match="unknown process"):
+        run_demo._process_observability_env(_sdk_trace_config(), "server")
 
 
 def test_write_run_env_carries_the_trace_source(
@@ -1205,8 +793,6 @@ def test_write_run_env_carries_the_trace_source(
         discovery="direct",
         transport="sse",
         webhook_port=0,
-        server_host="127.0.0.1",
-        server_port=8000,
     )
 
     assert dotenv_values(env_path)["A2AT_SAMPLE_TRACE_SOURCE"] == "both"

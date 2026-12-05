@@ -91,7 +91,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "the deployment uses the vendor EMS; the standard-A2A hop is owned by "
-            "A2AT_SAMPLE_PURE_HOP (direct local RAN Agent by default, ems for the vendor)"
+            "A2AT_SAMPLE_PURE_HOP (ems for the vendor, direct for an external A2A server)"
         ),
     )
     return parser

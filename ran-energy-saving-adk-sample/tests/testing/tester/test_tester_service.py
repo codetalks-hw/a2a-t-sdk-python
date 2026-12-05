@@ -1058,10 +1058,10 @@ async def test_an_agent_pure_case_does_not_replay_the_p_column(tmp_path: Path) -
 
 
 async def test_a_pure_item_reads_its_own_expectation_block(tmp_path: Path) -> None:
-    """Case 3 negotiates on A2A only; a pure item must not read the A2A-T block."""
+    """Case 1 negotiates on A2A only; a pure item must not read the A2A-T block."""
     manager = _manager(tmp_path, _FakeRuns(_accepted_negotiation), model_mode="live")
     created = manager.create(
-        case_ids=[3],
+        case_ids=[1],
         protocols=[PROTOCOL_A2A],
         stop_after="final",
     )
@@ -4295,10 +4295,10 @@ async def _run_pure_negotiate(
     run.remote_task_id = "task-1"
     run.remote_context_id = "ctx-1"
     run.latest_task_state = TASK_STATE_SUBMITTED
-    item = CaseItem(case_id=3, name="case", protocol=PROTOCOL_A2A)
+    item = CaseItem(case_id=1, name="case", protocol=PROTOCOL_A2A)
     batch = _Batch(
         batch_id="batch",
-        case_ids=[3],
+        case_ids=[1],
         protocols=[PROTOCOL_A2A],
         stop_after="negotiate",
         timeout_seconds=1.0,
@@ -4310,7 +4310,7 @@ async def _run_pure_negotiate(
         item,
         batch,
         ("negotiate",),
-        case=case if case is not None else CASES[3],
+        case=case if case is not None else CASES[1],
         timeout_seconds=1.0,
         working_timeout_seconds=1.0,
     )
@@ -4327,7 +4327,7 @@ async def test_an_acceptance_before_the_expected_dialogue_is_a_warning(tmp_path:
 
 async def test_an_acceptance_with_a_contradicting_kind_still_fails(tmp_path: Path) -> None:
     """Only the missing dialogue is excused; a kind the case rules out stays a failure."""
-    case = copy.deepcopy(CASES[3])
+    case = copy.deepcopy(CASES[1])
     negotiation = case["expect"]["protocols"][PROTOCOL_A2A]["negotiation"]
     negotiation["kinds"] = ["information"]
 

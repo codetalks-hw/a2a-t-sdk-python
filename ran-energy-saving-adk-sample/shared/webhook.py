@@ -210,8 +210,8 @@ class WebhookRouter:
         identity-bearing push is never guessed into the one active run, because a late push from a
         previous Task would otherwise cross into an unrelated run.
 
-        ``traceparent`` is the header the sender (the SDK push hook on a local RAN Agent) wrote on
-        the callback; in ``both`` mode it becomes a LINK to the send trace.
+        ``traceparent`` is the header the sender (the RAN peer's SDK push hook) wrote on the
+        callback; in ``both`` mode it becomes a LINK to the send trace.
         """
         self._prune()
         task_id, context_id = _payload_keys(payload)

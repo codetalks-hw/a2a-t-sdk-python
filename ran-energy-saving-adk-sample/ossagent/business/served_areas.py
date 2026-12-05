@@ -204,9 +204,8 @@ def serves_area(value: str, *, configured_region: str = "") -> bool:
 
     The neutral demo catalog (:data:`SERVED_AREAS`) is the default. A deployment also serves the
     region it is configured with (``A2AT_SAMPLE_EMS_REGION``): the same key names the region the
-    real EMS serves, so the local reference server must honour it too. Without this, every
-    ``A2ATestRegion`` corpus request opened an area negotiation against the local server and the
-    paired baseline could not be created.
+    real EMS serves. Without this, every ``A2ATestRegion`` corpus request opened an area
+    negotiation and the paired baseline could not be created.
     """
     if resolve_served_area(value) is not None:
         return True

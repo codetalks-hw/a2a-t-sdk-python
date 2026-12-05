@@ -161,12 +161,11 @@ class WebhookClientTransport:
         """Send one non-blocking message, register push inline, and collect its events."""
         self._bind_context(request)
         request.configuration.return_immediately = True
-        # This transport serves our own server, where the Task is created when the negotiation is
-        # accepted: the negotiation reply is the create send and must carry the registration. A
-        # send that already names a Task is a continuation, and the mock now keeps one immutable
-        # config per Task — re-registering there answers ``Config already exist``, exactly like the
-        # vendor. The vendor's extra rule (no push config on a negotiation reply) stays in
-        # ``EmsWebhookTransport``.
+        # On a direct A2A server the Task is created when the negotiation is accepted: the
+        # negotiation reply is the create send and must carry the registration. A send that
+        # already names a Task is a continuation; registering again there answers
+        # ``Config already exist``. The vendor's extra rule (no push config on a negotiation
+        # reply) stays in ``EmsWebhookTransport``.
         if not request.message.task_id:
             config = TaskPushNotificationConfig(url=self._push_url)
             if self._push_auth_credentials:

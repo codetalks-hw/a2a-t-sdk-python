@@ -17,7 +17,7 @@ from ossagent.runtime.client_runtime import (
 )
 from ossagent.runtime.discovery import DiscoveredAgent
 from shared.config import DISCOVERY_EMS, MODEL_MODE_LIVE, SampleConfig
-from testing.mock_ran_agent.server_app import build_agent_card
+from tests.support.agent_card import build_agent_card
 
 
 class _FakeA2AClient:
@@ -792,43 +792,16 @@ async def test_a_pure_modify_without_the_outer_ids_is_refused(
         await runtime.aclose()
 
 
-def test_importing_the_server_does_not_import_adk() -> None:
-    """The server is a plain A2A/A2A-T service: its assembly must not load Google ADK."""
-    sample_root = Path(__file__).resolve().parents[2]
-    script = (
-        "import sys\n"
-        "import testing.mock_ran_agent.server_app\n"
-        "assert 'google.adk' not in sys.modules, 'google.adk imported'\n"
-        "assert 'google.genai' not in sys.modules, 'google.genai imported'\n"
-        "print('server-import-ok')\n"
-    )
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(sample_root) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=str(sample_root),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr or result.stdout
-    assert "server-import-ok" in result.stdout
+def test_importing_the_client_runtime_does_not_build_the_decision_model() -> None:
+    """The client process must not eagerly import the decision model.
 
-
-def test_importing_the_client_runtime_does_not_build_a_server_model() -> None:
-    """The client process must not import the server assembly (which used to build LiteLlm).
-
-    A fresh interpreter is required: every other test module of this process already imported
-    ``testing.mock_ran_agent.server_app`` for its AgentCard tests.
+    A fresh interpreter is required: every other test module of this process may already have
+    imported it through the shared model stubs.
     """
     sample_root = Path(__file__).resolve().parents[2]
     script = (
         "import sys\n"
         "import ossagent.runtime.client_runtime\n"
-        "assert 'testing.mock_ran_agent.server_app' not in sys.modules, 'server assembly imported'\n"
-        "assert 'agents.server_agent.agent' not in sys.modules, 'server agent imported'\n"
         "assert 'ossagent.decision.decision_model' not in sys.modules, 'decision model imported'\n"
         "print('client-import-ok')\n"
     )

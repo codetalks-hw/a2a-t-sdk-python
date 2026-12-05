@@ -118,9 +118,8 @@ def live_sdk_provider(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def stub_live_models(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Serve deterministic ADK/planner models so tests never open a network model."""
+    """Serve deterministic ADK models so tests never open a network model."""
     from tests.support.adk_fake_model import build_fake_model
-    from tests.support.scripted_planner import ScriptedChatModel
 
     def traced_model(config: object = None, *, model: object = None) -> object:
         del config
@@ -138,19 +137,6 @@ def stub_live_models(monkeypatch: pytest.MonkeyPatch) -> None:
         request_understanding, "build_adk_model", lambda config=None: build_fake_model()
     )
     monkeypatch.setattr(intent_module, "build_traced_adk_model", traced_model)
-
-    import testing.mock_ran_agent.agent.factory as server_factory
-    from testing.mock_ran_agent import ran_data
-
-    def planner_model(config: object = None, *, operation: str = "Create", existing_plan_id: str = "") -> object:
-        del config
-        return ScriptedChatModel(
-            dataset_date=ran_data.dataset_date(),
-            operation=operation,
-            existing_plan_id=existing_plan_id,
-        )
-
-    monkeypatch.setattr(server_factory, "build_planner_model", planner_model)
 
     import ossagent.runtime.client_runtime as client_runtime
 

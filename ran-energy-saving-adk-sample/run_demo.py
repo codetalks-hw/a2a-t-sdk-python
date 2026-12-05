@@ -1,46 +1,37 @@
 #!/usr/bin/env python3
-"""Three-process launcher of the RAN energy-saving A2A-T sample (ADK client only).
+"""Launcher of the RAN energy-saving A2A-T sample (Web UI only).
 
-The local RAN server binds a port; started in the foreground it would
-block the terminal. This launcher starts the server and the Web UI as **background subprocesses**
-(``testing.mock_ran_agent.server_app`` and ``web.serve``), waits for their ports, and finally stops them
-unless ``--keep-alive`` is given. The client itself is driven from the Web UI
-(presentation / tester); there is no separate in-process CLI client run.
+The sample is an EMS client: a real vendor EMS is the default deployment, and
+``--server-url`` plus ``--discovery direct`` point the same Web UI at an external A2A server.
+The launcher resolves one configuration, writes the per-run ``.env``, starts ``web.serve`` as a
+managed child, streams its output, and stops it when the run ends.
 
-The Web UI is a managed child (``web.serve``), not ``uvicorn.run`` inside this process: its PID
-is therefore recorded in the state file, so ``--stop`` also reclaims a UI left behind when the
-launcher itself was killed abruptly. ``--stop`` additionally probes the recorded UI port and stops
-the listener when its command line proves it is this sample (a legacy UI from older launchers).
+The Web UI is a managed child (``web.serve``), not ``uvicorn.run`` inside this process, so its
+log stays on the terminal and a launcher killed abruptly leaves only one process to reclaim.
+``--stop`` probes the configured UI port and stops the listener only when its command line proves
+it is this instance's Web UI.
 
-All background processes stream their output to the terminal live and interleaved (through a pipe
-in a normal run, through a file follower under ``--keep-alive``). ``PYTHONPATH`` points at the sample
-root; the legacy ``src/`` tree is never imported.
+``PYTHONPATH`` points at the sample root; the legacy ``src/`` tree is never imported.
 
 Every run gets its own ``.env`` (a copy of the sample's ``.env``, or ``env.example`` when no
 ``.env`` exists, with the run-level keys overridden) in a temporary run directory, so the shared
 configuration is never mutated. Language and model mode are process-level: they are written into
 the run ``.env`` and into the child environment (design D18).
 
-With ``--keep-alive``, the PID file also records the language and trace token of the background
-processes. A later launch reuses them only when the record matches the requested run; a mismatch
-stops them and starts fresh. A listening port with no PID record is refused instead of reused.
-
 Usage:
-    python run_demo.py --ui
-    python run_demo.py --ui --mode manual
-    python run_demo.py --ui --transport sse
-    python run_demo.py --ui --ui-port 8080 --language zh-CN
-    python run_demo.py --ui --keep-alive     # leave the local server running; stop with --stop
+    python run_demo.py
+    python run_demo.py --mode manual
+    python run_demo.py --transport sse
+    python run_demo.py --ui-port 8080 --language zh-CN
+    python run_demo.py --discovery direct --server-url http://127.0.0.1:8000
     python run_demo.py --stop
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
-import secrets
 import shutil
 import signal
 import socket
@@ -55,8 +46,6 @@ from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from shared.config import (
-    DEFAULT_HOST,
-    DEFAULT_PORT,
     DEFAULT_UI_PORT,
     DEFAULT_WEBHOOK_PORT,
     DISCOVERY_EMS,
@@ -72,21 +61,18 @@ from shared.run_constants import (
     PROTOCOL_A2A_NAME,
     PROTOCOL_A2A_T,
     PROTOCOL_MODE_BOTH,
-    PROTOCOL_PURE,
     normalize_protocol_name,
 )
 from shared.sdk_observability import sdk_child_env
 
 #: The sample directory owns ``runs/`` and the SDK path; the launcher sits at its root.
 CASE_DIR = Path(__file__).resolve().parent
-#: Launcher state (pids, logs, per-run .env). A second instance sets a different value so
-#: ``--stop`` only touches its own processes.
+#: Launcher directory (logs, per-run .env). A second instance sets a different value so
+#: ``--stop`` only touches its own Web UI.
 RUN_DIR = Path(os.environ.get("A2AT_SAMPLE_RUN_DIR") or Path(tempfile.gettempdir()) / "a2at-ran-energy-saving-adk")
-PID_FILE = RUN_DIR / "pids.json"
 #: Data directory (transcripts, sqlite stores, EMS wire logs, Web UI history). It defaults to the
 #: sample's ``runs/`` and is also written into the per-run .env as ``A2AT_SAMPLE_RUNS_DIR``.
 RUNS_DIR = Path(os.environ.get("A2AT_SAMPLE_RUNS_DIR") or CASE_DIR / "runs")
-TASK_DB_PATH = RUNS_DIR / "task-status.sqlite3"
 CLIENT_DB_PATH = RUNS_DIR / "client-state.sqlite3"
 
 #: Source ``.env`` candidates, in resolution order. The sample is its own project root.
@@ -101,17 +87,9 @@ _TLS_PATH_KEYS = (
     "A2AT_SAMPLE_CA_BUNDLE",
 )
 
-SERVER_MODULE = "testing.mock_ran_agent.server_app"
 UI_MODULE = "web.serve"
 
-DEFAULT_SERVER_PORT = DEFAULT_PORT
-DEFAULT_UI_HOST = DEFAULT_HOST
-
-#: Decisions of the launcher when a background port is already listening.
-REUSE_START = "start"
-REUSE_REUSE = "reuse"
-REUSE_RESTART = "restart"
-REUSE_REFUSE = "refuse"
+DEFAULT_UI_HOST = "127.0.0.1"
 
 
 def _port_open(port: int, host: str = "127.0.0.1") -> bool:
@@ -262,15 +240,13 @@ def _warm_live_model(config: object) -> None:
     """
     import httpx
 
-    base = str(getattr(config, "planner_api_base", "") or getattr(config, "adk_model_api_base", ""))
+    base = str(getattr(config, "adk_model_api_base", ""))
     if not base:
         return
-    model = str(
-        getattr(config, "planner_model", "") or str(getattr(config, "adk_model_name", "")).removeprefix("openai/")
-    )
+    model = str(getattr(config, "adk_model_name", "")).removeprefix("openai/")
     if not model:
         return
-    key = str(getattr(config, "planner_api_key", "") or getattr(config, "adk_model_api_key", ""))
+    key = str(getattr(config, "adk_model_api_key", ""))
     headers = {"authorization": f"Bearer {key}"} if key else {}
     try:
         response = httpx.post(
@@ -315,33 +291,6 @@ def _child_env(
     if extra:
         env.update(extra)
     return env
-
-
-def _server_trace_env(
-    *,
-    ui: bool,
-    ui_port: int,
-    trace_token: str | None = None,
-) -> dict[str, str]:
-    """Return the trace-export environment of the server process.
-
-    ``--ui`` points the server at the Web UI trace endpoint with a per-run local token (a reused
-    keep-alive server passes its recorded token back so both processes agree); the CLI points it at
-    ``runs/<runId>/server-trace.jsonl`` under the sample root.
-    """
-    if ui:
-        env = {
-            "A2AT_SAMPLE_TRACE_URL": _trace_url(ui_port),
-            "A2AT_SAMPLE_TRACE_TOKEN": trace_token or secrets.token_hex(16),
-        }
-    else:
-        env = {"A2AT_SAMPLE_TRACE_DIR": str(CASE_DIR / "runs")}
-    return env
-
-
-def _trace_url(ui_port: int) -> str:
-    """Return the local trace endpoint the server targets for one UI port."""
-    return f"http://127.0.0.1:{ui_port}"
 
 
 #: Prefixes/exact keys of the OTel/Langfuse configuration the SDK reads from the *process*
@@ -393,22 +342,18 @@ def _apply_ca_bundle(ca_bundle: str) -> tuple[str, ...]:
     return applied
 
 
-#: Per-process OTel service names.
+#: Per-process OTel service name.
 SDK_SERVICE_UI = "ran-energy-saving-ui"
-SDK_SERVICE_RAN_AGENT = "ran-energy-saving-ran-agent"
 
 
 def _process_observability_env(config: Any, process: str) -> dict[str, str]:
-    """Return the A2A-T SDK observability env of one child process.
+    """Return the A2A-T SDK observability env of the Web UI child.
 
-    ``local`` (the default) adds nothing to the UI and the RAN Agent. ``both`` enables the SDK
-    decorators in those two processes.
+    ``local`` (the default) adds nothing. ``both`` enables the SDK decorators in the UI process.
     """
-    services = {"ui": SDK_SERVICE_UI, "server": SDK_SERVICE_RAN_AGENT}
-    service_name = services.get(process)
-    if service_name is None:
+    if process != "ui":
         raise ValueError(f"unknown process for SDK observability: {process}")
-    return sdk_child_env(config, service_name=service_name)
+    return sdk_child_env(config, service_name=SDK_SERVICE_UI)
 
 
 def _write_run_env(
@@ -419,8 +364,6 @@ def _write_run_env(
     discovery: str,
     transport: str,
     webhook_port: int,
-    server_host: str,
-    server_port: int,
     webhook_host: str | None = None,
     protocol: str = PROTOCOL_A2A_T,
     intent_mode: str | None = None,
@@ -434,24 +377,17 @@ def _write_run_env(
     # values are written below, so the shell overlay happens first; every sample-prefixed export
     # (model endpoints included) survives into the per-run file read by the children and the SDK.
     values = merge_sample_process_env(values)
-    pure_stack = protocol in (PROTOCOL_PURE, PROTOCOL_MODE_BOTH)
-    direct_port = server_port
-    client_discovery = "direct" if pure_stack and discovery != "ems" else discovery
     values.update(
         {
             "A2AT_LANGUAGE": language,
             "A2AT_SAMPLE_MODEL_MODE": model_mode,
-            "A2AT_SAMPLE_DISCOVERY": client_discovery,
+            "A2AT_SAMPLE_DISCOVERY": discovery,
             "A2AT_SAMPLE_TRANSPORT": transport,
             "A2AT_SAMPLE_WEBHOOK_HOST": (webhook_host or values.get("A2AT_SAMPLE_WEBHOOK_HOST") or "127.0.0.1"),
             "A2AT_SAMPLE_WEBHOOK_PORT": str(webhook_port),
-            "A2AT_SAMPLE_HOST": server_host,
-            "A2AT_SAMPLE_PORT": str(server_port),
-            "A2AT_SAMPLE_DIRECT_SERVER_URL": f"http://{server_host}:{direct_port}",
             "A2AT_SAMPLE_PROTOCOL_MODE": protocol,
             "A2AT_SAMPLE_RUNS_DIR": str(RUNS_DIR),
             "A2AT_SAMPLE_RUN_DIR": str(RUN_DIR),
-            "A2AT_SAMPLE_TASK_DB": str(TASK_DB_PATH),
             "A2AT_SAMPLE_CLIENT_DB": str(CLIENT_DB_PATH),
         }
     )
@@ -649,26 +585,10 @@ def _process_command_line(pid: int) -> str:
     return result.stdout.strip()
 
 
-def _is_module_child(pid: int, module: str) -> bool:
-    """Return whether ``pid`` is a child started with ``python -m <module>``."""
-    return module in _process_command_line(pid)
-
-
 def _comparable_command_text(command: str) -> str:
     """Return a command line with quoting and path separators normalized for comparison."""
     text = command.replace('"', "").replace("\\", "/")
     return text.casefold() if os.name == "nt" else text
-
-
-def _command_option_value(command: str, option: str) -> str:
-    """Return the value of ``option`` in a command line, or an empty string when absent."""
-    tokens = command.replace('"', "").split()
-    for index, token in enumerate(tokens):
-        if token == option and index + 1 < len(tokens):
-            return tokens[index + 1]
-        if token.startswith(f"{option}="):
-            return token.partition("=")[2]
-    return ""
 
 
 def _is_instance_ui(pid: int, port: int) -> bool:
@@ -677,199 +597,14 @@ def _is_instance_ui(pid: int, port: int) -> bool:
     "The command line names ``web.serve``" only proves the process belongs to this sample,
     not to this instance: a second instance on the same machine runs the same modules with the
     same command line. The managed UI child is spawned with ``--env-file <RUN_DIR>/.env``, and
-    that per-run file path names the launcher state directory, so it is the ownership proof. An
-    older launcher that served the UI inside its own process has no such argument; for it the
-    ``--ui-port`` value it was started with must match ``port``.
+    that per-run file path names the launcher directory, so it is the ownership proof.
     """
+    del port
     command = _process_command_line(pid)
-    if not command:
+    if not command or UI_MODULE not in command:
         return False
-    if UI_MODULE in command:
-        run_env_file = _comparable_command_text(str(RUN_DIR / ".env"))
-        return run_env_file in _comparable_command_text(command)
-    return (
-        ("run_demo" in command or "run_demo.py" in command)
-        and "--ui" in command
-        and _command_option_value(command, "--ui-port") == str(port)
-    )
-
-
-def _is_instance_child(pid: int, module: str, port: int) -> bool:
-    """Return whether ``pid`` is a stale child of this instance that :func:`start` may restart."""
-    if module == UI_MODULE:
-        return _is_instance_ui(pid, port)
-    return _is_module_child(pid, module) or _is_instance_ui(pid, port)
-
-
-def _reclaim_recorded_ui(port: int, *, explicit: bool) -> int:
-    """Free ``port`` from this instance's orphaned Web UI and return how many processes stopped.
-
-    The scan only runs when the caller asks for it: an older launcher served the UI in its own
-    process and never recorded it, which is the only case a port is the last trace of a child.
-    Even then only a UI proven to belong to this instance is stopped, and the message names the
-    surviving PIDs so an operator can tell "another instance owns this port" from "our orphan".
-    """
-    listeners = _listener_pids(port)
-    owners = [pid for pid in listeners if _is_instance_ui(pid, port)]
-    if not owners:
-        detail = (
-            f"pid {', '.join(str(pid) for pid in listeners)}"
-            if listeners
-            else "an unidentified process"
-        )
-        print(
-            f"[run_demo] port {port} is still in use by {detail}, which this launcher does not "
-            f"own; left running"
-        )
-        return 0
-    detail = ", ".join(str(pid) for pid in owners)
-    if not explicit:
-        print(
-            f"[run_demo] port {port} is still held by this instance's Web UI (pid {detail}); "
-            f"pass --reclaim-port to stop an orphaned UI"
-        )
-        return 0
-    stopped = _stop_pids(owners)
-    print(f"[run_demo] reclaimed {stopped} orphaned Web UI process(es) on port {port} (pid {detail})")
-    return stopped
-
-
-def _load_state() -> dict[str, object]:
-    """Load the persisted launcher state (``pids`` plus the run metadata).
-
-    A PID file written by an older launcher only carries ``pids``; the missing metadata is what
-    makes a reuse unsafe, so :func:`_server_reuse_decision` restarts in that case.
-    """
-    if not PID_FILE.exists():
-        return {}
-    try:
-        data = json.loads(PID_FILE.read_text(encoding="utf-8"))
-    except (ValueError, OSError):
-        return {}
-    return dict(data) if isinstance(data, dict) else {}
-
-
-def _state_pids(state: dict[str, object]) -> list[int]:
-    """Return the managed PIDs of one launcher state record."""
-    raw_pids = state.get("pids", [])
-    if not isinstance(raw_pids, list):
-        return []
-    pids: list[int] = []
-    for raw_pid in raw_pids:
-        try:
-            pids.append(int(raw_pid))
-        except (TypeError, ValueError):
-            continue
-    return pids
-
-
-def _load_pids() -> list[int]:
-    """Load the persisted background PIDs."""
-    return _state_pids(_load_state())
-
-
-def _save_state(
-    pids: list[int],
-    *,
-    model_mode: str,
-    language: str,
-    protocol_mode: str = PROTOCOL_A2A_T,
-    trace_token: str = "",
-    trace_url: str = "",
-    ui_port: int | None = None,
-) -> None:
-    """Persist the managed PIDs and their run metadata atomically.
-
-    A concurrent ``--stop`` never reads a partial file; a later launcher can tell whether a
-    listening server was started with the requested model mode/language and trace target. The file
-    carries the local trace token, so it is owner-only like the SDK ``.env``.
-    """
-    _write_state(
-        {
-            "pids": pids,
-            "model_mode": model_mode,
-            "language": language,
-            "protocol_mode": protocol_mode,
-            "trace_token": trace_token,
-            "trace_url": trace_url,
-            "ui_port": ui_port,
-        }
-    )
-
-
-def _write_state(state: dict[str, object]) -> None:
-    """Atomically write a launcher state record; the file carries the local trace token."""
-    tmp_path = PID_FILE.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(state), encoding="utf-8")
-    os.replace(tmp_path, PID_FILE)
-    try:  # best effort: the state carries the local trace token
-        os.chmod(PID_FILE, 0o600)
-    except OSError:
-        pass
-
-
-def _server_reuse_decision(
-    *,
-    port_open: bool,
-    state: dict[str, object],
-    language: str,
-    protocol_mode: str = PROTOCOL_A2A_T,
-    ui: bool,
-    trace_url: str = "",
-    ui_port: int | None = None,
-) -> str:
-    """Decide whether a listening A2A server may be reused for the requested run.
-
-    PID reuse is only safe when the recorded process is demonstrably the same configuration: a
-    reused server keeps its own client/ADK provider and language. The trace token pairs the server
-    with this UI, so a UI run cannot reuse a server recording server spans to a file
-    (CLI keep-alive), and vice versa. A UI run must also post to the same trace URL/UI port: a
-    server launched for another port would send its spans to a UI that is not serving this run.
-
-    Args:
-        port_open: whether the configured server port already accepts connections.
-        state: persisted launcher state (empty when no PID file exists).
-        language: requested process-level language.
-        ui: whether this launch serves the Web UI.
-        trace_url: trace endpoint requested for this launch (UI mode).
-        ui_port: UI port requested for this launch (UI mode).
-
-    Returns:
-        ``REUSE_START`` (nothing listening), ``REUSE_REUSE`` (compatible),
-        ``REUSE_RESTART`` (our processes, incompatible configuration) or ``REUSE_REFUSE``
-        (a process the launcher does not own).
-    """
-    if not port_open:
-        return REUSE_START
-    if not _state_pids(state):
-        return REUSE_REFUSE
-    if state.get("language") != language:
-        return REUSE_RESTART
-    if str(state.get("protocol_mode") or PROTOCOL_A2A_T) != protocol_mode:
-        return REUSE_RESTART
-    recorded_token = str(state.get("trace_token") or "")
-    if ui and not recorded_token:
-        return REUSE_RESTART
-    if not ui and recorded_token:
-        return REUSE_RESTART
-    if ui:
-        recorded_url = str(state.get("trace_url") or "")
-        if recorded_url != trace_url:
-            return REUSE_RESTART
-        recorded_port = state.get("ui_port")
-        if isinstance(recorded_port, int) and ui_port is not None and recorded_port != ui_port:
-            return REUSE_RESTART
-    return REUSE_REUSE
-
-
-def _wait_ports_closed(ports: list[int], timeout: float = 10.0) -> bool:
-    """Wait until every port stops accepting connections (after stopping reused processes)."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not any(_port_open(port) for port in ports):
-            return True
-        time.sleep(0.1)
-    return False
+    run_env_file = _comparable_command_text(str(RUN_DIR / ".env"))
+    return run_env_file in _comparable_command_text(command)
 
 
 def _show_tail(path: Path) -> None:
@@ -878,33 +613,6 @@ def _show_tail(path: Path) -> None:
         print(f"--- {path} (tail) ---")
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]:
             print(line)
-
-
-def _follow_log(path: Path, stop: threading.Event, *, from_end: bool = False) -> None:
-    """Echo lines appended to ``path`` to the terminal until ``stop`` is set."""
-    while not stop.is_set() and not path.exists():
-        time.sleep(0.1)
-    try:
-        with path.open("r", encoding="utf-8", errors="replace") as handle:
-            if from_end:
-                handle.seek(0, os.SEEK_END)
-            pending = ""
-            while not stop.is_set():
-                line = handle.readline()
-                if not line:
-                    time.sleep(0.15)
-                    continue
-                if line.endswith("\n"):
-                    sys.stdout.write(pending + line)
-                    sys.stdout.flush()
-                    pending = ""
-                else:
-                    pending += line
-            if pending:
-                sys.stdout.write(pending)
-                sys.stdout.flush()
-    except OSError:
-        pass
 
 
 def _pump_pipe(stream: TextIO, log_handle: TextIO) -> None:
@@ -936,7 +644,7 @@ def _preflight(python: str, source_env: Path | None) -> bool:
         [
             python,
             "-c",
-            "import a2a, a2a_t, google.adk, langgraph, langchain_openai, sse_starlette, starlette, uvicorn",
+            "import a2a, a2a_t, google.adk, sse_starlette, starlette, uvicorn",
         ],
         cwd=str(CASE_DIR),
         env=_child_env("en-US"),
@@ -1023,7 +731,7 @@ def _build_parser(
         choices=list(SUPPORTED_TRANSPORTS),
         help=(
             "event transport (default: A2AT_SAMPLE_TRANSPORT, else webhook; SSE stays available "
-            "as an explicit local override)"
+            "as an explicit external-server override)"
         ),
     )
     parser.add_argument(
@@ -1041,9 +749,9 @@ def _build_parser(
         default=_env_str(env, PURE_HOP_ENV_KEY, "") or None,
         choices=list(SUPPORTED_PURE_HOPS),
         help=(
-            "Hop of the standard A2A request form: direct (engineer UI -> RAN Agent) or ems "
-            "(call the vendor EMS directly, so a plain Create/Modify/answer sequence addresses "
-            "the vendor's own Task; requires --ems); deployment-level"
+            "Hop of the standard A2A request form: direct (engineer UI -> external A2A server) "
+            "or ems (call the vendor EMS directly, so a plain Create/Modify/answer sequence "
+            "addresses the vendor's own Task; requires EMS discovery); deployment-level"
         ),
     )
     parser.add_argument(
@@ -1056,23 +764,26 @@ def _build_parser(
     )
     parser.add_argument(
         "--discovery",
-        default=_env_str(env, "A2AT_SAMPLE_DISCOVERY", "direct"),
+        default=_env_str(env, "A2AT_SAMPLE_DISCOVERY", DISCOVERY_EMS),
         choices=list(SUPPORTED_DISCOVERY_MODES),
-        help="server discovery: direct AgentCard (default) or ems",
+        help=(
+            "server discovery: ems (default) or direct (an external A2A server that publishes "
+            "/.well-known/agent-card.json; pair with --server-url)"
+        ),
     )
     parser.add_argument(
         "--ems",
         action="store_true",
         help=(
-            "connect the client to a real vendor EMS: skip the local RAN server "
-            "and use A2AT_SAMPLE_EMS_* from the source .env"
+            "force EMS discovery for this launch (compatibility flag; EMS is already the "
+            "default) and use A2AT_SAMPLE_EMS_* from the source .env"
         ),
     )
     parser.add_argument(
         "--language",
         default=_env_str(env, "A2AT_LANGUAGE", "en-US"),
         choices=list(SUPPORTED_LANGUAGES),
-        help="process-level language of the local server and client (default: en-US)",
+        help="process-level language of the Web UI and client (default: en-US)",
     )
     parser.add_argument(
         "--intent-mode",
@@ -1113,8 +824,8 @@ def _build_parser(
         "--server-url",
         default=_env_str(env, "A2AT_SAMPLE_SERVER_URL", ""),
         help=(
-            "A2A server base URL the Web UI uses for run forwarding; defaults to the "
-            "server this launcher starts (A2AT_SAMPLE_SERVER_URL)"
+            "A2A server base URL the Web UI uses for run forwarding; defaults to the vendor "
+            "EMS surface (A2AT_SAMPLE_SERVER_URL)"
         ),
     )
     parser.add_argument(
@@ -1125,65 +836,47 @@ def _build_parser(
             "(trusted-LAN demo only; anyone who can reach the port can start runs)"
         ),
     )
-    parser.add_argument("--keep-alive", action="store_true", help="leave the local server running afterwards")
     parser.add_argument("--keep-logs", action="store_true", help="keep the temporary run directory (logs/.env)")
-    parser.add_argument("--stop", action="store_true", help="stop a previous --keep-alive run and exit")
     parser.add_argument(
-        "--reclaim-port",
+        "--stop",
         action="store_true",
-        help=(
-            "with --stop: also stop this instance's orphaned Web UI still holding the recorded UI "
-            "port (an older launcher never recorded it). Never stops a process another instance owns"
-        ),
+        help="stop this instance's orphaned Web UI on the configured UI port and exit",
     )
-    parser.add_argument("--timeout", type=float, default=30.0, help="seconds to wait for each port")
+    parser.add_argument("--timeout", type=float, default=30.0, help="seconds to wait for the UI port")
     return parser
 
 
 def _stop_requested(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int | None:
     """Handle ``--stop`` and return its exit code, or ``None`` when the run should continue."""
-    if args.reclaim_port and not args.stop:
-        parser.error("--reclaim-port only applies to --stop")
+    del parser
     if not args.stop:
         return None
-    state = _load_state()
-    pids = _state_pids(state)
-    ui_port = state.get("ui_port")
-    ui_listening = isinstance(ui_port, int) and _port_open(ui_port)
-    if not pids and not ui_listening:
-        PID_FILE.unlink(missing_ok=True)
-        print("[run_demo] nothing to stop (no recorded background processes)")
+    ui_port = args.ui_port
+    probe_host = _probe_host(args.ui_host)
+    if not _port_open(ui_port, probe_host):
+        print(f"[run_demo] nothing to stop on UI port {ui_port}")
         return 0
-    stopped = _stop_pids(pids)
-    # Older launchers served the UI in their own foreground process and never recorded it, so
-    # its port is the only trace left. That scan is opt-in: two instances on one machine run
-    # the same ``web.serve`` command line, so a default scan can stop the other instance.
-    reclaimed = 0
-    if isinstance(ui_port, int) and _port_open(ui_port):
-        reclaimed = _reclaim_recorded_ui(ui_port, explicit=args.reclaim_port)
-    PID_FILE.unlink(missing_ok=True)
-    print(
-        f"[run_demo] stopped {stopped + reclaimed} process(es) "
-        f"({len(pids)} recorded; already-exited processes are not counted)"
-    )
+    listeners = _listener_pids(ui_port)
+    owners = [pid for pid in listeners if _is_instance_ui(pid, ui_port)]
+    if not owners:
+        detail = f"pid {', '.join(str(pid) for pid in listeners)}" if listeners else "an unidentified process"
+        print(f"[run_demo] port {ui_port} is held by {detail}, which this launcher does not own; left running")
+        return 1
+    stopped = _stop_pids(owners)
+    print(f"[run_demo] stopped {stopped} Web UI process(es) on port {ui_port}")
     return 0
 
 
 def _validate_run_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """Reject option combinations the launcher cannot honour."""
-    if args.discovery == DISCOVERY_EMS and not args.ems:
+    if args.discovery == DISCOVERY_EMS and args.transport != "webhook":
         parser.error(
-            "A2AT_SAMPLE_DISCOVERY=ems requires --ems (or set discovery=direct); the launcher "
-            "would otherwise start a local server the client never uses"
-        )
-    if args.ems and args.transport != "webhook":
-        parser.error(
-            "a real --ems run requires --transport webhook (message:send + push notifications)"
+            "EMS discovery uses message:send + push notifications; --transport must be webhook"
         )
 
 
 def main() -> int:
-    """Assemble the run directory, start the background processes and run the client."""
+    """Resolve the configuration, start the Web UI child and wait for it."""
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if callable(reconfigure):
         try:
@@ -1215,14 +908,17 @@ def main() -> int:
     else:
         # The launcher always serves the UI, which advertises both request forms.
         args.protocol = PROTOCOL_MODE_BOTH
+    if args.ems:
+        # Compatibility flag: it still forces the vendor deployment.
+        args.discovery = DISCOVERY_EMS
     if args.env_file:
         source_env, env_error = _resolve_source_env(args.env_file)
         if env_error is not None:
             print(f"[run_demo] {env_error}")
             return 2
     if args.transport is None:
-        # The mock RAN Agent and the vendor EMS both push status updates, so webhook is the
-        # deployment default; SSE stays available through A2AT_SAMPLE_TRANSPORT=sse.
+        # The vendor EMS pushes status updates, so webhook is the deployment default; SSE stays
+        # available through A2AT_SAMPLE_TRANSPORT=sse for a direct external server.
         args.transport = "webhook"
     if args.pure_message_mode:
         # A CLI choice beats a sourced .env in every child: the launcher environment is inherited
@@ -1247,10 +943,6 @@ def main() -> int:
 
     os.environ["A2AT_LANGUAGE"] = args.language
     RUN_DIR.mkdir(parents=True, exist_ok=True)
-    state = _load_state()
-    existing = _state_pids(state)
-    server_host = _env_str(source_values, "A2AT_SAMPLE_HOST", "127.0.0.1")
-    server_port = _env_int(source_values, "A2AT_SAMPLE_PORT", DEFAULT_SERVER_PORT)
     webhook_port = _env_int(source_values, "A2AT_SAMPLE_WEBHOOK_PORT", DEFAULT_WEBHOOK_PORT)
     # A registered callback must name the port this process actually binds. Process env, the
     # source .env and a launch script's exports can disagree, and the EMS would push to the wrong
@@ -1283,12 +975,10 @@ def main() -> int:
         source=source_env,
         language=args.language,
         model_mode="live",
-        discovery="ems" if args.ems else args.discovery,
+        discovery=args.discovery,
         transport=args.transport,
         webhook_port=webhook_port,
         webhook_host=args.webhook_host,
-        server_host=server_host,
-        server_port=server_port,
         protocol=args.protocol,
         intent_mode=args.intent_mode,
         pure_message_mode=args.pure_message_mode,
@@ -1305,12 +995,10 @@ def main() -> int:
     _apply_ca_bundle(resolved_config.ca_bundle)
     try:
         ui_sdk_env = _process_observability_env(resolved_config, "ui")
-        server_sdk_env = _process_observability_env(resolved_config, "server")
     except ValueError as exc:
         print(f"[run_demo] {exc}")
         return 1
     _warm_live_model(resolved_config)
-    pure_direct = args.ems and resolved_config.pure_hop == PURE_HOP_EMS
     print(
         f"[run_demo] resolved: model_mode={resolved_config.model_mode}, "
         f"model={resolved_config.model_label}, language={resolved_config.language}, "
@@ -1322,336 +1010,118 @@ def main() -> int:
         f"ems_region={resolved_config.ems_region or '-'}"
     )
 
-    if args.ems:
-        # A real EMS run starts no local server, so the server reuse decision does not apply.
-        # A previous local demo's PID record is left untouched.
-        reuse = REUSE_START
+    if args.server_url:
+        ui_server_url = args.server_url
+    elif args.discovery == DISCOVERY_EMS:
+        ui_server_url = resolved_config.ems_a2a_base
     else:
-        # Drop a stale PID file only when its server process is gone.
-        if existing and not _port_open(server_port):
-            PID_FILE.unlink(missing_ok=True)
-            state = {}
-            existing = []
+        # External direct discovery without an explicit URL uses the configured endpoint.
+        ui_server_url = f"http://{resolved_config.host}:{resolved_config.port}"
 
-        # A followed run is only reusable when its recorded configuration matches the request; the
-        # server owns the language, so a mismatch stops it instead of silently reusing it.
-        reuse = _server_reuse_decision(
-            port_open=_port_open(server_port),
-            state=state,
-            language=args.language,
-            protocol_mode=args.protocol,
-            ui=True,
-            trace_url=_trace_url(args.ui_port),
-            ui_port=args.ui_port,
-        )
-        if reuse == REUSE_REFUSE:
-            print(
-                f"[run_demo] port {server_port} is already in use by a process this launcher does "
-                f"not manage (no PID record); cannot verify its model_mode/language. Free the port "
-                f"or run --stop, then retry."
-            )
-            return 1
-        if reuse == REUSE_RESTART:
-            recorded_mode = state.get("model_mode", "unknown")
-            recorded_language = state.get("language", "unknown")
-            recorded_target = state.get("trace_url") or "CLI file"
-            requested_target = _trace_url(args.ui_port)
-            print(
-                f"[run_demo] recorded server configuration does not match this run "
-                f"(recorded model_mode={recorded_mode}, language={recorded_language}, "
-                f"trace={recorded_target}; requested model_mode={"live"}, "
-                f"language={args.language}, trace={requested_target}); stopping the recorded "
-                f"processes and starting fresh"
-            )
-            _stop_pids(existing)
-            close_ports = [server_port]
-            if not _wait_ports_closed(close_ports):
-                print("[run_demo] recorded processes did not release their ports; free them and retry")
-                PID_FILE.unlink(missing_ok=True)
-                return 1
-            PID_FILE.unlink(missing_ok=True)
-            state = {}
-            existing = []
+    # A standard-A2A EMS hop addresses the vendor itself; the client reads that endpoint from
+    # ``A2AT_SAMPLE_DIRECT_SERVER_URL`` when the hop is pinned.
+    direct_server_url = args.server_url or (
+        resolved_config.ems_a2a_base if resolved_config.pure_hop == PURE_HOP_EMS else ""
+    )
+    # ``shared.config`` prefers the process environment over the per-run .env, so a launch
+    # shell that sourced the source .env (``set -a``) would otherwise override the hop the
+    # launcher selected. Pin the deployment discovery and the direct endpoint so a stale
+    # export cannot silently change the deployment.
+    ui_topology_env = {
+        "A2AT_SAMPLE_DISCOVERY": args.discovery,
+        "A2AT_SAMPLE_PURE_HOP": resolved_config.pure_hop,
+        **({"A2AT_SAMPLE_DIRECT_SERVER_URL": direct_server_url} if direct_server_url else {}),
+        # CLI values must win over an exported shell value; shared.config prefers the
+        # process environment over RUN_DIR/.env, so an un-pinned CLI flag silently loses.
+        "A2AT_SAMPLE_MODEL_MODE": "live",
+        **(
+            {"A2AT_SAMPLE_INTENT_MODE": args.intent_mode}
+            if args.intent_mode
+            else {}
+        ),
+        **(
+            {"A2AT_SAMPLE_WEBHOOK_HOST": args.webhook_host}
+            if args.webhook_host
+            else {}
+        ),
+        **ui_sdk_env,
+    }
+    ui_args = [
+        "--env-file",
+        str(env_path),
+        "--host",
+        args.ui_host,
+        "--port",
+        str(args.ui_port),
+        "--mode",
+        args.mode,
+        "--transport",
+        args.transport,
+        "--brand",
+        args.brand,
+        "--server-url",
+        ui_server_url,
+        "--protocol",
+        args.protocol,
+    ]
+    if args.discovery == DISCOVERY_EMS:
+        # The UI derives each protocol's discovery/transport default: both request forms
+        # address the vendor EMS.
+        ui_args.append("--ems")
+    if args.allow_insecure_bind:
+        ui_args.append("--allow-insecure-bind")
 
-    managed: list[int] = list(existing)
-    started_pids: list[int] = []
-    processes: dict[str, subprocess.Popen[str]] = {}
-    log_handles: list[TextIO] = []
-    followers: list[threading.Thread] = []
-    pumps: list[threading.Thread] = []
-    stop_events: list[threading.Event] = []
-
-    def attach_follower(log_path: Path, *, from_end: bool = False) -> None:
-        """Tail ``log_path`` to the terminal until the run's stop event is set."""
-        stop_event = threading.Event()
-        stop_events.append(stop_event)
-        follower = threading.Thread(
-            target=_follow_log,
-            args=(log_path, stop_event),
-            kwargs={"from_end": from_end},
-            daemon=True,
-        )
-        follower.start()
-        followers.append(follower)
-
-    def start(
-        name: str,
-        module: str,
-        port: int,
-        extra_env: dict[str, str] | None = None,
-        *,
-        cli_args: list[str] | None = None,
-        probe_host: str = "127.0.0.1",
-        reuse: bool = True,
-        drop_env: tuple[str, ...] = (),
-    ) -> str | None:
-        """Return ``started``/``reused``, or ``None`` on failure.
-
-        ``reuse=False`` is used for processes whose behavior depends on per-run options the reuse
-        record does not cover (the Web UI, and any child that owns callback ports): an occupied
-        port means "restart our own child of this module" or "refuse".
-
-        ``drop_env`` removes inherited keys before the child's ``extra_env`` is applied.
-        """
-        if _port_open(port, probe_host):
-            if not reuse:
-                stale = [
-                    pid for pid in _listener_pids(port) if _is_instance_child(pid, module, port)
-                ]
-                if not stale:
-                    print(
-                        f"[run_demo] {name} port {port} is already in use by a process this "
-                        f"launcher cannot restart safely; run --stop to reclaim a previous demo "
-                        f"process, free the port, or choose another port"
-                    )
-                    return None
-                print(f"[run_demo] {name} port {port} is held by a stale {name} process; restarting it")
-                _stop_pids(stale)
-                if not _wait_ports_closed([port], timeout=args.timeout):
-                    print(f"[run_demo] {name} port {port} was not released; free it and retry")
-                    return None
-                managed[:] = [pid for pid in managed if pid not in stale]
-            elif not managed:
-                print(f"[run_demo] port {port} is already in use by another process; free it first")
-                return None
-            else:
-                print(f"[run_demo] {name} already listening on {port} (reusing recorded process)")
-                attach_follower(RUN_DIR / f"{name}.log", from_end=True)
-                return "reused"
-        print(f"[run_demo] starting {name} on {port} ...")
-        command = [python, "-m", module, *(cli_args or [])]
-        log_path = RUN_DIR / f"{name}.log"
-        log_handle = log_path.open("w", encoding="utf-8")
-        log_handles.append(log_handle)
-        pump: threading.Thread | None = None
-        if args.keep_alive:
-            proc = subprocess.Popen(
-                command,
-                cwd=str(RUN_DIR),
-                env=_child_env(args.language, extra_env, exclude=drop_env),
-                stdout=log_handle,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-            attach_follower(log_path)
-        else:
-            proc = subprocess.Popen(
-                command,
-                cwd=str(RUN_DIR),
-                env=_child_env(args.language, extra_env, exclude=drop_env),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-            )
-            assert proc.stdout is not None
-            pump = threading.Thread(target=_pump_pipe, args=(proc.stdout, log_handle), daemon=True)
-            pump.start()
-            pumps.append(pump)
-        if not _wait_port(port, args.timeout, proc, probe_host):
-            print(f"[run_demo] {name} failed to start")
-            if pump is not None:
-                pump.join(timeout=1.0)
-            _show_tail(log_path)
-            _stop_pids(list(dict.fromkeys(started_pids + [proc.pid])))
-            return None
-        started_pids.append(proc.pid)
-        managed.append(proc.pid)
-        processes[name] = proc
-        return "started"
-
-    return_code = 0
-    persisted = False
-    try:
-        server_trace_env: dict[str, str] = {}
-        if not args.ems:
-            # Reusing a compatible keep-alive server must also reuse its trace token: the UI
-            # validates that token, so a fresh one would silently drop every server span.
-            recorded_token = str(state.get("trace_token") or "") if reuse == REUSE_REUSE else ""
-            server_trace_env = _server_trace_env(
-                ui=True,
-                ui_port=args.ui_port,
-                trace_token=recorded_token or None,
-            )
-            # The UI process checks the same token the server sends; the URL is only read by
-            # the server process, but keeping both keys together documents the pairing.
-            os.environ["A2AT_SAMPLE_TRACE_TOKEN"] = server_trace_env["A2AT_SAMPLE_TRACE_TOKEN"]
-            server_env = dict(server_trace_env)
-            server_env["A2AT_SAMPLE_PROTOCOL_MODE"] = args.protocol
-            server_env["A2AT_SAMPLE_MODEL_MODE"] = "live"
-            server_env.update(server_sdk_env)
-            if start("server", SERVER_MODULE, server_port, server_env) is None:
-                return 1
-
-        ui_proc: subprocess.Popen[str] | None = None
+    probe_host = _probe_host(args.ui_host)
+    if _port_open(args.ui_port, probe_host):
         print(
-            f"[run_demo] starting Web UI (scenario selectable, mode manual/auto, "
-            f"transport={args.transport}, language={args.language}, model_mode={"live"}) ..."
+            f"[run_demo] UI port {args.ui_port} is already in use; run --stop to reclaim "
+            f"this instance's Web UI, free the port, or choose another one."
         )
-        # ``shared.config`` prefers the process environment over the per-run .env, so a launch
-        # shell that sourced the source .env (``set -a``) would otherwise override the hop the
-        # launcher selected. Pin the deployment discovery and the direct endpoint so a stale
-        # export cannot point a standard-A2A run at a local RAN Agent.
-        ui_topology_env = {
-            "A2AT_SAMPLE_DISCOVERY": "ems" if args.ems else args.discovery,
-            "A2AT_SAMPLE_PURE_HOP": resolved_config.pure_hop,
-            "A2AT_SAMPLE_DIRECT_SERVER_URL": (
-                resolved_config.ems_a2a_base
-                if pure_direct
-                else f"http://{server_host}:{server_port}"
-            ),
-            # CLI values must win over an exported shell value; shared.config prefers the
-            # process environment over RUN_DIR/.env, so an un-pinned CLI flag silently loses.
-            "A2AT_SAMPLE_MODEL_MODE": "live",
-            **(
-                {"A2AT_SAMPLE_INTENT_MODE": args.intent_mode}
-                if args.intent_mode
-                else {}
-            ),
-            **(
-                {"A2AT_SAMPLE_WEBHOOK_HOST": args.webhook_host}
-                if args.webhook_host
-                else {}
-            ),
-            **ui_sdk_env,
-        }
-        if pure_direct:
-            # The direct standard-A2A hop addresses the vendor EMS itself.
-            ui_server_url = args.server_url or resolved_config.ems_a2a_base
-        elif args.ems:
-            ui_server_url = args.server_url or resolved_config.ems_a2a_base
-        else:
-            ui_server_url = args.server_url or f"http://{server_host}:{server_port}"
-        ui_transport = args.transport
-        ui_args = [
-            "--env-file",
-            str(env_path),
-            "--host",
-            args.ui_host,
-            "--port",
-            str(args.ui_port),
-            "--mode",
-            args.mode,
-            "--transport",
-            ui_transport,
-            "--brand",
-            args.brand,
-            "--server-url",
-            ui_server_url,
-            "--protocol",
-            args.protocol,
-        ]
-        if args.ems:
-            # The UI derives each protocol's discovery/transport default: both request
-            # forms address the vendor EMS.
-            ui_args.append("--ems")
-        if args.allow_insecure_bind:
-            ui_args.append("--allow-insecure-bind")
-        if (
-            start(
-                "ui",
-                UI_MODULE,
-                args.ui_port,
-                cli_args=ui_args,
-                probe_host=_probe_host(args.ui_host),
-                reuse=False,
-                extra_env=ui_topology_env,
-            )
-            is None
-        ):
-            return 1
-        ui_proc = processes.get("ui")
+        return 1
 
-        # Record every live child, including the UI. Reused processes keep their previous PID;
-        # dead PIDs from an older record are dropped instead of being carried forward.
-        _save_state(
-            [pid for pid in dict.fromkeys(managed) if _pid_alive(pid)],
-            model_mode="live",
-            language=args.language,
-            protocol_mode=args.protocol,
-            trace_token=server_trace_env.get("A2AT_SAMPLE_TRACE_TOKEN", ""),
-            trace_url=_trace_url(args.ui_port),
-            ui_port=args.ui_port,
-        )
-        persisted = True
-
-        if ui_proc is None:
-            print("[run_demo] Web UI did not start")
+    print(
+        f"[run_demo] starting Web UI (scenario selectable, mode manual/auto, "
+        f"transport={args.transport}, language={args.language}, model_mode=live) ..."
+    )
+    log_path = RUN_DIR / "ui.log"
+    log_handle = log_path.open("w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [python, "-m", UI_MODULE, *ui_args],
+        cwd=str(RUN_DIR),
+        env=_child_env(args.language, ui_topology_env),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    pump = threading.Thread(target=_pump_pipe, args=(proc.stdout, log_handle), daemon=True)
+    pump.start()
+    try:
+        if not _wait_port(args.ui_port, args.timeout, proc, probe_host):
+            print("[run_demo] Web UI failed to start")
+            pump.join(timeout=1.0)
+            _show_tail(log_path)
+            _stop_pids([proc.pid])
             return 1
-        return_code = _wait_ui(ui_proc)
+        return_code = _wait_ui(proc)
         if return_code != 0:
-            # A concurrent ``--stop`` kills the UI child and removes the state file; that is a
-            # requested shutdown, not a failure of this run.
-            if args.keep_alive:
-                deadline = time.monotonic() + 2.0
-                while time.monotonic() < deadline and PID_FILE.exists():
-                    time.sleep(0.1)
-            if args.keep_alive and not PID_FILE.exists():
-                print("[run_demo] Web UI stopped by --stop")
-                return_code = 0
-            else:
-                print(f"[run_demo] Web UI exited with code {ui_proc.returncode}")
+            print(f"[run_demo] Web UI exited with code {proc.returncode}")
         return return_code
     except KeyboardInterrupt:
         print("\n[run_demo] interrupted")
         return 130
     finally:
-        ui_pid = processes["ui"].pid if "ui" in processes else None
-        if args.keep_alive:
-            # The UI belongs to this launcher run, not to the long-lived server:
-            # stop it with the launcher and keep only the processes that stay alive in the state.
-            if ui_pid is not None:
-                _stop_pids([ui_pid])
-            if persisted and PID_FILE.exists():
-                current = _load_state()
-                remaining = [pid for pid in _state_pids(current) if pid != ui_pid and _pid_alive(pid)]
-                if remaining:
-                    current["pids"] = remaining
-                    _write_state(current)
-                    print(f"\n[run_demo] --keep-alive set; stop later with: {python} {Path(__file__).name} --stop")
-                else:
-                    PID_FILE.unlink(missing_ok=True)
+        stopped = _stop_pids([proc.pid])
+        pump.join(timeout=2.0)
+        log_handle.close()
+        if args.keep_logs:
+            print(f"\n[run_demo] stopped {stopped} Web UI process(es); logs kept at {RUN_DIR}")
         else:
-            stopped = _stop_pids(managed)
-            PID_FILE.unlink(missing_ok=True)
-            print(f"\n[run_demo] stopped {stopped} background process(es)")
-        for pump in pumps:
-            pump.join(timeout=2.0)
-        if followers:
-            time.sleep(0.3)
-        for stop_event in stop_events:
-            stop_event.set()
-        for follower in followers:
-            follower.join(timeout=1.0)
-        for handle in log_handles:
-            handle.close()
-        if not args.keep_alive:
-            if args.keep_logs:
-                print(f"[run_demo] logs kept at {RUN_DIR}")
-            else:
-                shutil.rmtree(RUN_DIR, ignore_errors=True)
+            print(f"\n[run_demo] stopped {stopped} Web UI process(es)")
+            shutil.rmtree(RUN_DIR, ignore_errors=True)
 
 
 if __name__ == "__main__":

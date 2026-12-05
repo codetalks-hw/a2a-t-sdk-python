@@ -29,7 +29,6 @@ from shared.config import (
     DEFAULT_LLM_MAX_ATTEMPTS,
     DEFAULT_LLM_TIMEOUT_SECONDS,
     DEFAULT_MANUAL_DECISION_TIMEOUT_SECONDS,
-    DEFAULT_PLANNER_MAX_STEPS,
     DEFAULT_WEBHOOK_IDLE_TIMEOUT,
     EMS_A2A_BASE_ENV_KEY,
     EMS_IDLE_TIMEOUT_ENV_KEY,
@@ -60,9 +59,6 @@ from shared.config import (
     LONG_TASK_TRACKING_ENV_KEY,
     MANUAL_DECISION_TIMEOUT_ENV_KEY,
     MODEL_MODE_LIVE,
-    PLANNER_MAX_STEPS_ENV_KEY,
-    PLANNER_MODEL_ENV_KEY,
-    PLANNER_TIMEOUT_ENV_KEY,
     PROTOCOL_MODE_ENV_KEY,
     PURE_HOP_DIRECT,
     PURE_HOP_EMS,
@@ -70,11 +66,7 @@ from shared.config import (
     PURE_MESSAGE_MODE_ENV_KEY,
     RUNS_DIR_ENV_KEY,
     SERVER_AUTH_TOKEN_ENV_KEY,
-    TASK_DB_ENV_KEY,
     TASK_POLL_INTERVAL_ENV_KEY,
-    TRACE_DIR_ENV_KEY,
-    TRACE_TOKEN_ENV_KEY,
-    TRACE_URL_ENV_KEY,
     WEBHOOK_AUTH_CREDENTIALS_ENV_KEY,
     WEBHOOK_PUBLIC_URL_ENV_KEY,
     WEBHOOK_TLS_CERT_ENV_KEY,
@@ -96,22 +88,15 @@ _ENV_KEYS = (
     TASK_POLL_INTERVAL_ENV_KEY,
     EMS_POLL_AFTER_ENV_KEY,
     EMS_STATE_POLL_ENV_KEY,
-    TASK_DB_ENV_KEY,
     CLIENT_DB_ENV_KEY,
     CLIENT_MEMORY_TURNS_ENV_KEY,
     ADK_SESSION_RETENTION_DAYS_ENV_KEY,
     SERVER_AUTH_TOKEN_ENV_KEY,
     PROTOCOL_MODE_ENV_KEY,
-    TRACE_URL_ENV_KEY,
-    TRACE_TOKEN_ENV_KEY,
-    TRACE_DIR_ENV_KEY,
     WEBHOOK_PUBLIC_URL_ENV_KEY,
     WEBHOOK_TLS_CERT_ENV_KEY,
     WEBHOOK_TLS_KEY_ENV_KEY,
     WEBHOOK_AUTH_CREDENTIALS_ENV_KEY,
-    PLANNER_MODEL_ENV_KEY,
-    PLANNER_TIMEOUT_ENV_KEY,
-    PLANNER_MAX_STEPS_ENV_KEY,
     EMS_A2A_BASE_ENV_KEY,
     EMS_TOKEN_URL_ENV_KEY,
     EMS_TOKEN_USER_ENV_KEY,
@@ -187,22 +172,14 @@ def test_example_env_keeps_the_web_ui_open_by_default() -> None:
     assert not values.get(AUTH_TOKEN_ENV_KEY)
 
 
-def test_topology_and_trace_keys_load_from_the_env_file(tmp_path: Path) -> None:
-    """A manual start must read the per-run ``.env``, not only the process environment.
-
-    The launcher writes these keys into the per-run file. The server entry points used to read
-    raw ``os.environ``, so a manually started process silently used the default protocol mode,
-    callback host/port and no trace emitter.
-    """
+def test_topology_keys_load_from_the_env_file(tmp_path: Path) -> None:
+    """A manual start must read the per-run ``.env``, not only the process environment."""
     env_file = tmp_path / ".env"
     env_file.write_text(
         "\n".join(
             [
                 "A2AT_SAMPLE_MODEL_MODE=live",
                 f"{PROTOCOL_MODE_ENV_KEY}=both",
-                f"{TRACE_URL_ENV_KEY}=http://127.0.0.1:8080",
-                f"{TRACE_TOKEN_ENV_KEY}=trace-token",
-                f"{TRACE_DIR_ENV_KEY}={tmp_path / 'traces'}",
             ]
         ),
         encoding="utf-8",
@@ -211,9 +188,6 @@ def test_topology_and_trace_keys_load_from_the_env_file(tmp_path: Path) -> None:
     config = load_config(env_path=env_file)
 
     assert config.protocol_mode == "both"
-    assert config.trace_url == "http://127.0.0.1:8080"
-    assert config.trace_token == "trace-token"
-    assert config.trace_dir == str(tmp_path / "traces")
 
 
 def test_an_unsupported_protocol_mode_fails_loudly(tmp_path: Path) -> None:
@@ -230,17 +204,17 @@ def test_database_paths_resolve_a_relative_value_against_the_sample_root(
     """All file keys share one policy: absolute, or relative to the sample root."""
     monkeypatch.setattr("shared.config.SAMPLE_ROOT", tmp_path)
     env_file = tmp_path / ".env"
-    env_file.write_text(f"{TASK_DB_ENV_KEY}=relative/tasks.sqlite3\n", encoding="utf-8")
+    env_file.write_text(f"{CLIENT_DB_ENV_KEY}=relative/client.sqlite3\n", encoding="utf-8")
 
     config = load_config(env_path=env_file)
 
-    assert config.task_db_path == str((tmp_path / "relative/tasks.sqlite3").resolve())
+    assert config.client_db_path == str((tmp_path / "relative/client.sqlite3").resolve())
 
-    env_file.write_text(f"{TASK_DB_ENV_KEY}={tmp_path / 'tasks.sqlite3'}\n", encoding="utf-8")
-    assert load_config(env_path=env_file).task_db_path == str(tmp_path / "tasks.sqlite3")
+    env_file.write_text(f"{CLIENT_DB_ENV_KEY}={tmp_path / 'client.sqlite3'}\n", encoding="utf-8")
+    assert load_config(env_path=env_file).client_db_path == str(tmp_path / "client.sqlite3")
 
     env_file.write_text("A2AT_LANGUAGE=en-US\n", encoding="utf-8")
-    assert load_config(env_path=env_file).task_db_path is None
+    assert load_config(env_path=env_file).client_db_path is None
 
 
 def test_ca_bundle_resolves_a_relative_path_against_the_sample_root(
@@ -275,7 +249,7 @@ def test_ca_bundle_keeps_an_absolute_path_and_rejects_a_missing_file(tmp_path: P
     assert load_config(env_path=env_file).ca_bundle == ""
 
 
-def test_client_db_and_planner_settings(tmp_path: Path) -> None:
+def test_client_settings(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text(
         "\n".join(
@@ -285,9 +259,6 @@ def test_client_db_and_planner_settings(tmp_path: Path) -> None:
                 f"{CLIENT_MIN_THROUGHPUT_ENV_KEY}=2.5",
                 f"{ADK_SESSION_RETENTION_DAYS_ENV_KEY}=30",
                 f"{SERVER_AUTH_TOKEN_ENV_KEY}=server-secret",
-                f"{PLANNER_MODEL_ENV_KEY}=planner-model",
-                f"{PLANNER_TIMEOUT_ENV_KEY}=22",
-                f"{PLANNER_MAX_STEPS_ENV_KEY}=7",
             ]
         ),
         encoding="utf-8",
@@ -300,30 +271,6 @@ def test_client_db_and_planner_settings(tmp_path: Path) -> None:
     assert config.client_min_throughput_mbps == 2.5
     assert config.adk_session_retention_days == 30
     assert config.server_auth_token == "server-secret"
-    assert config.planner_model == "planner-model"
-    assert config.planner_timeout_seconds == 22.0
-    assert config.planner_max_steps == 7
-
-
-def test_planner_defaults_follow_the_adk_endpoint(tmp_path: Path) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text(
-        "\n".join(
-            [
-                "ADK_MODEL_NAME=openai/mass/volcengine/deepseek-v4.1-flash",
-                "ADK_MODEL_API_BASE=http://127.0.0.1:31943/v1",
-                "ADK_MODEL_API_KEY=not-needed",
-            ]
-        ),
-        encoding="utf-8",
-    )
-
-    config = load_config(env_path=env_file)
-
-    assert config.planner_model == "mass/volcengine/deepseek-v4.1-flash"
-    assert config.planner_api_base == "http://127.0.0.1:31943/v1"
-    assert config.planner_api_key == "not-needed"
-    assert config.planner_max_steps == DEFAULT_PLANNER_MAX_STEPS
 
 
 @pytest.mark.parametrize(
@@ -332,10 +279,9 @@ def test_planner_defaults_follow_the_adk_endpoint(tmp_path: Path) -> None:
         (CLIENT_MEMORY_TURNS_ENV_KEY, "-1"),
         (CLIENT_MIN_THROUGHPUT_ENV_KEY, "0"),
         (ADK_SESSION_RETENTION_DAYS_ENV_KEY, "0"),
-        (PLANNER_MAX_STEPS_ENV_KEY, "0"),
     ],
 )
-def test_client_and_planner_reject_invalid_values(tmp_path: Path, key: str, value: str) -> None:
+def test_client_settings_reject_invalid_values(tmp_path: Path, key: str, value: str) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text(f"{key}={value}\n", encoding="utf-8")
 

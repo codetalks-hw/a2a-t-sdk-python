@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import replace
 
 import httpx
-from integration_helpers import free_tcp_port, offline_direct_config
-from shared.config import SampleConfig
+from shared.config import DISCOVERY_DIRECT, MODEL_MODE_LIVE, TRANSPORT_SSE, SampleConfig
 from shared.webhook import (
     WebhookRouter,
     WebhookSubscription,
@@ -19,10 +17,21 @@ from shared.webhook import (
 
 def _config() -> SampleConfig:
     """Return a direct-mode configuration asking the OS for a callback port."""
-    return replace(
-        offline_direct_config(free_tcp_port()),
+    return SampleConfig(
+        model_mode=MODEL_MODE_LIVE,
+        language="en-US",
+        host="127.0.0.1",
+        port=8000,
         webhook_port=0,
-        webhook_public_url="",
+        webhook_token="demo-webhook-token",
+        webhook_idle_timeout=30,
+        adk_model_provider="litellm",
+        adk_model_name="openai/offline-test-model",
+        adk_model_api_base="http://127.0.0.1:9/v1",
+        adk_model_api_key="not-needed",
+        discovery=DISCOVERY_DIRECT,
+        transport=TRANSPORT_SSE,
+        intent_mode="raw",
     )
 
 
