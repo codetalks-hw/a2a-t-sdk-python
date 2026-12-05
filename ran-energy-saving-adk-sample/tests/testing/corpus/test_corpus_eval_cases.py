@@ -52,8 +52,10 @@ FILENAME_PATTERN = re.compile(
 #: Cases whose A2A-T request is expected to open a negotiation.
 A2AT_NEGOTIATION_IDS = frozenset({26, 28, 29, 30, 31, 32, 50, 51, 88, 89})
 
-#: Cases the pure-A2A path is expected to complete without a negotiation.
-A2A_NO_NEGOTIATION_IDS = frozenset({45, 46, 47, 48, 49, 53, 54, 55, 56, 57, 69})
+#: Cases the pure-A2A path is expected to complete without a negotiation. Case 3 is here
+#: because the model supplies the missing unit from its own knowledge ("DL rate floor to 10"
+#: -> 10Mbps); the design only reserves the Task-T glossary for A2A-T.
+A2A_NO_NEGOTIATION_IDS = frozenset({3, 45, 46, 47, 48, 49, 53, 54, 55, 56, 57, 69})
 
 DIMENSIONS = frozenset(
     {

@@ -212,7 +212,8 @@ each turn's prompt.
 
 ### 4.3 Transport and retries
 
-- SSE is for local runs; `--ems` forces webhook.
+- `webhook` is the default transport for the mock RAN Agent and the vendor EMS (`--ems`
+  requires it); `A2AT_SAMPLE_TRANSPORT=sse` keeps the local SSE form.
 - The session token is refreshed 60 s before expiry (`token_refresh_skew`).
 - A `TASK_STREAM_CONFLICT` (HTTP 409) is retried twice, after 2 s and 4 s, reusing the same
   message id so a vendor that deduplicates does not apply the answer twice.

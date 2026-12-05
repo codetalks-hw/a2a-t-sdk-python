@@ -59,7 +59,6 @@ from shared.config import (
     SUPPORTED_DISCOVERY_MODES,
     SUPPORTED_INTENT_MODES,
     SUPPORTED_TRANSPORTS,
-    TRANSPORT_SSE,
     TRANSPORT_WEBHOOK,
     SampleConfig,
 )
@@ -696,9 +695,9 @@ def create_app(
         },
         PROTOCOL_PURE: {
             "discovery": DISCOVERY_EMS if pure_hop_ems else DISCOVERY_DIRECT,
-            # The direct hop talks to the vendor with the deployment transport (webhook on the
-            # real EMS); the local hop keeps its historical SSE form.
-            "transport": resolved_default_transport if pure_hop_ems else TRANSPORT_SSE,
+            # Both hops follow the deployment transport: the mock RAN Agent and the vendor EMS
+            # both push status updates over webhook.
+            "transport": resolved_default_transport,
         },
     }
     resolved_intent_mode = (

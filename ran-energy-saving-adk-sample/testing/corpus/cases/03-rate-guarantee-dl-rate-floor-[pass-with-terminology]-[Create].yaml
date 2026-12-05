@@ -99,11 +99,10 @@ expect:
       final_state_derived: true
     a2a:
       negotiation:
-        expected: true
-        expected_rounds: 1
+        expected: false
+        expected_rounds: 0
         kinds: null
-        rounds:
-          - 'Set the guaranteed throughput targets: 00:00-22:00→10Mbps.'
+        rounds: []
       final_state: null
 assert:
   intent: true
@@ -121,4 +120,9 @@ runner:
   language: en-US
   approval: approve
   timeout_seconds: 300
-known_issue: null
+known_issue: >-
+  Standard A2A accepts without an information round: the model supplies the missing unit from
+  its own knowledge ("DL rate floor to 10" -> 10Mbps), and the design allows model knowledge
+  (only the Task-T glossary is A2A-T-only). Case 1 keeps its one round because the 720p -> 2Mbps
+  mapping is template-only knowledge. The protocol difference here stays in the A2A-T evidence
+  (`pass_with_terminology`: the terminology context is carried), not in the round count.
