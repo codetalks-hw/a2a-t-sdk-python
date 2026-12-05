@@ -194,7 +194,8 @@ Web UI 启动时，`RunManager.recover_runs()` 是第一个 store 操作。它�
 
 ### 4.3 传输与重试
 
-- 本地 run 用 SSE；`--ems` 强制 webhook。
+- mock RAN Agent 与真机 EMS 默认都用 `webhook`（`--ems` 强制要求）；`A2AT_SAMPLE_TRANSPORT=sse`
+  保留本地 SSE 形式。
 - 会话 token 在过期前 60 s 刷新（`token_refresh_skew`）。
 - `TASK_STREAM_CONFLICT`（HTTP 409）重试两次，间隔 2 s、4 s，复用同一 message id，使按
   message id 去重的厂商不会把答复执行两次。

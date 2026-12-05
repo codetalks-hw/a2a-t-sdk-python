@@ -147,7 +147,7 @@ SDK 依赖是上游 `dev` 分支的 `a2a-t-sdk`。如果要用当前工作树的
 | `ADK_MODEL_*` / `A2AT_LLM_*` | ADK 回合与 SDK 结构化调用的模型端点；`A2AT_LLM_*` 留空时从 `ADK_MODEL_*` 派生 |
 | `A2AT_SAMPLE_EMS_*` | 厂商 A2A 地址、token 接口、凭据、TLS 校验、区域、wire 日志 |
 | `A2AT_SAMPLE_WEBHOOK_*` | 回调接收端绑定地址、公网 URL、token、空闲超时 |
-| `A2AT_SAMPLE_TRANSPORT` | 本地运行用 `sse`，真机网管用 `webhook` |
+| `A2AT_SAMPLE_TRANSPORT` | 默认 `webhook`（mock RAN Agent 与真机 EMS 都是）；`sse` 是显式的本地覆盖 |
 | `A2AT_SAMPLE_LONG_TASK_TRACKING`、`A2AT_SAMPLE_TASK_POLL_INTERVAL_SECONDS` | 继续跟踪远端 Task；后台轮询间隔（120 s） |
 | `A2AT_SAMPLE_AUTH_TOKEN` / `A2AT_SAMPLE_SERVER_AUTH_TOKEN` | UI 与本地服务端的可选 bearer token；UI token 默认留空，仅在暴露到 loopback 之外时需要 |
 | `A2AT_SAMPLE_TRACE_SOURCE`、`A2AT_SAMPLE_TRACE_SPAN_LEVEL` | 仅样例 trace 或 `both`（增加 SDK span）；Langfuse 导出级别 |

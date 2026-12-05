@@ -26,9 +26,9 @@ processes. A later launch reuses them only when the record matches the requested
 stops them and starts fresh. A listening port with no PID record is refused instead of reused.
 
 Usage:
-    python run_demo.py --ui --scenario information
-    python run_demo.py --ui --scenario target --mode manual
-    python run_demo.py --ui --scenario reject --transport webhook
+    python run_demo.py --ui
+    python run_demo.py --ui --mode manual
+    python run_demo.py --ui --transport sse
     python run_demo.py --ui --ui-port 8080 --language zh-CN
     python run_demo.py --ui --keep-alive     # leave the local server running; stop with --stop
     python run_demo.py --stop
@@ -59,6 +59,7 @@ from shared.config import (
     DEFAULT_PORT,
     DEFAULT_UI_PORT,
     DEFAULT_WEBHOOK_PORT,
+    DISCOVERY_EMS,
     PURE_HOP_EMS,
     PURE_HOP_ENV_KEY,
     PURE_MESSAGE_MODE_ENV_KEY,
@@ -978,7 +979,6 @@ def _build_parser(
             an environment key (precedence: CLI argument > shell > ``.env``).
     """
     env = values or {}
-    from ossagent.business.scenario import SUPPORTED_SCENARIO_NAMES
     from ossagent.runtime.client_runtime import SUPPORTED_MODES
     from shared.config import (
         SUPPORTED_DISCOVERY_MODES,
@@ -999,18 +999,12 @@ def _build_parser(
         ),
     )
     parser.add_argument(
-        "--scenario",
-        default="night",
-        choices=list(SUPPORTED_SCENARIO_NAMES),
-        help="demonstration scenario (default: night)",
-    )
-    parser.add_argument(
         "--mode",
         default="auto",
         choices=cli_modes,
         help=(
             "client decision mode: auto (ADK agent), confirm (agent recommends, engineer "
-            "confirms in the Web UI) or manual (the engineer decides; requires --ui)"
+            "confirms in the Web UI) or manual (the engineer decides in the Web UI)"
         ),
     )
     parser.add_argument(
@@ -1018,18 +1012,18 @@ def _build_parser(
         default=_env_str(env, "A2AT_SAMPLE_PROTOCOL_MODE", "") or None,
         choices=[*DEMO_PROTOCOLS, PROTOCOL_A2A_NAME, PROTOCOL_MODE_BOTH],
         help=(
-            "interaction protocol: both (one Web UI with the A2A-T/A2A switch; default with --ui), "
+            "interaction protocol: both (one Web UI with the A2A-T/A2A switch; the default), "
             "A2A-T (Task-T + Negotiation-T), or A2A (standard A2A Task INPUT_REQUIRED "
-            "continuation, no A2A-T extension). The CLI defaults to A2A-T"
+            "continuation, no A2A-T extension)"
         ),
     )
     parser.add_argument(
         "--transport",
-        default=None,
+        default=_env_str(env, "A2AT_SAMPLE_TRANSPORT", "") or None,
         choices=list(SUPPORTED_TRANSPORTS),
         help=(
-            "event transport (default: sse for the local demo; webhook for a real --ems run, "
-            "which uses message:send + push notifications)"
+            "event transport (default: A2AT_SAMPLE_TRANSPORT, else webhook; SSE stays available "
+            "as an explicit local override)"
         ),
     )
     parser.add_argument(
@@ -1089,7 +1083,12 @@ def _build_parser(
             "A2AT_SAMPLE_INTENT_MODE) or raw (send the operator text directly)"
         ),
     )
-    parser.add_argument("--ui", action="store_true", help="serve the Web UI instead of the CLI client")
+    parser.add_argument(
+        "--ui",
+        action="store_true",
+        default=True,
+        help="serve the Web UI (the launcher always does; kept for existing launch scripts)",
+    )
     parser.add_argument(
         "--brand",
         default=_env_str(env, "A2AT_SAMPLE_UI_BRAND", BRAND_ORANGE),
@@ -1172,13 +1171,11 @@ def _stop_requested(args: argparse.Namespace, parser: argparse.ArgumentParser) -
 
 def _validate_run_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """Reject option combinations the launcher cannot honour."""
-    if not args.ui:
-        parser.error("--ui is required: the client runs from the Web UI (presentation / tester)")
-    if args.protocol == PROTOCOL_PURE:
-        from ossagent.business.scenario import PURE_PROTOCOL_SCENARIOS
-
-        if args.scenario not in PURE_PROTOCOL_SCENARIOS:
-            parser.error(f"--protocol a2a supports only {', '.join(PURE_PROTOCOL_SCENARIOS)}")
+    if args.discovery == DISCOVERY_EMS and not args.ems:
+        parser.error(
+            "A2AT_SAMPLE_DISCOVERY=ems requires --ems (or set discovery=direct); the launcher "
+            "would otherwise start a local server the client never uses"
+        )
     if args.ems and args.transport != "webhook":
         parser.error(
             "a real --ems run requires --transport webhook (message:send + push notifications)"
@@ -1216,15 +1213,17 @@ def main() -> int:
         # the historical internal value.
         args.protocol = normalize_protocol_name(args.protocol)
     else:
-        # A UI launch advertises both request forms by default. A CLI run stays A2A-T.
-        args.protocol = PROTOCOL_MODE_BOTH if args.ui else PROTOCOL_A2A_T
+        # The launcher always serves the UI, which advertises both request forms.
+        args.protocol = PROTOCOL_MODE_BOTH
     if args.env_file:
         source_env, env_error = _resolve_source_env(args.env_file)
         if env_error is not None:
             print(f"[run_demo] {env_error}")
             return 2
     if args.transport is None:
-        args.transport = "sse" if not args.ems else "webhook"
+        # The mock RAN Agent and the vendor EMS both push status updates, so webhook is the
+        # deployment default; SSE stays available through A2AT_SAMPLE_TRANSPORT=sse.
+        args.transport = "webhook"
     if args.pure_message_mode:
         # A CLI choice beats a sourced .env in every child: the launcher environment is inherited
         # and ``shared.config`` reads it before the per-run file.
@@ -1274,7 +1273,7 @@ def main() -> int:
         if error is not None:
             print(error)
             return 2
-        if args.ui and webhook_port == args.ui_port:
+        if webhook_port == args.ui_port:
             print(
                 "[run_demo] A2AT_SAMPLE_WEBHOOK_PORT must differ from --ui-port; "
                 "the UI process binds both."
@@ -1341,9 +1340,9 @@ def main() -> int:
             state=state,
             language=args.language,
             protocol_mode=args.protocol,
-            ui=args.ui,
-            trace_url=_trace_url(args.ui_port) if args.ui else "",
-            ui_port=args.ui_port if args.ui else None,
+            ui=True,
+            trace_url=_trace_url(args.ui_port),
+            ui_port=args.ui_port,
         )
         if reuse == REUSE_REFUSE:
             print(
@@ -1356,7 +1355,7 @@ def main() -> int:
             recorded_mode = state.get("model_mode", "unknown")
             recorded_language = state.get("language", "unknown")
             recorded_target = state.get("trace_url") or "CLI file"
-            requested_target = _trace_url(args.ui_port) if args.ui else "CLI file"
+            requested_target = _trace_url(args.ui_port)
             print(
                 f"[run_demo] recorded server configuration does not match this run "
                 f"(recorded model_mode={recorded_mode}, language={recorded_language}, "
@@ -1492,14 +1491,13 @@ def main() -> int:
             # validates that token, so a fresh one would silently drop every server span.
             recorded_token = str(state.get("trace_token") or "") if reuse == REUSE_REUSE else ""
             server_trace_env = _server_trace_env(
-                ui=args.ui,
+                ui=True,
                 ui_port=args.ui_port,
                 trace_token=recorded_token or None,
             )
-            if args.ui:
-                # The UI process checks the same token the server sends; the URL is only read by
-                # the server process, but keeping both keys together documents the pairing.
-                os.environ["A2AT_SAMPLE_TRACE_TOKEN"] = server_trace_env["A2AT_SAMPLE_TRACE_TOKEN"]
+            # The UI process checks the same token the server sends; the URL is only read by
+            # the server process, but keeping both keys together documents the pairing.
+            os.environ["A2AT_SAMPLE_TRACE_TOKEN"] = server_trace_env["A2AT_SAMPLE_TRACE_TOKEN"]
             server_env = dict(server_trace_env)
             server_env["A2AT_SAMPLE_PROTOCOL_MODE"] = args.protocol
             server_env["A2AT_SAMPLE_MODEL_MODE"] = "live"
@@ -1508,86 +1506,83 @@ def main() -> int:
                 return 1
 
         ui_proc: subprocess.Popen[str] | None = None
-        if args.ui:
-            print(
-                f"[run_demo] starting Web UI (scenario selectable, mode manual/auto, "
-                f"transport={args.transport}, language={args.language}, model_mode={"live"}) ..."
+        print(
+            f"[run_demo] starting Web UI (scenario selectable, mode manual/auto, "
+            f"transport={args.transport}, language={args.language}, model_mode={"live"}) ..."
+        )
+        # ``shared.config`` prefers the process environment over the per-run .env, so a launch
+        # shell that sourced the source .env (``set -a``) would otherwise override the hop the
+        # launcher selected. Pin the deployment discovery and the direct endpoint so a stale
+        # export cannot point a standard-A2A run at a local RAN Agent.
+        ui_topology_env = {
+            "A2AT_SAMPLE_DISCOVERY": "ems" if args.ems else args.discovery,
+            "A2AT_SAMPLE_PURE_HOP": resolved_config.pure_hop,
+            "A2AT_SAMPLE_DIRECT_SERVER_URL": (
+                resolved_config.ems_a2a_base
+                if pure_direct
+                else f"http://{server_host}:{server_port}"
+            ),
+            # CLI values must win over an exported shell value; shared.config prefers the
+            # process environment over RUN_DIR/.env, so an un-pinned CLI flag silently loses.
+            "A2AT_SAMPLE_MODEL_MODE": "live",
+            **(
+                {"A2AT_SAMPLE_INTENT_MODE": args.intent_mode}
+                if args.intent_mode
+                else {}
+            ),
+            **(
+                {"A2AT_SAMPLE_WEBHOOK_HOST": args.webhook_host}
+                if args.webhook_host
+                else {}
+            ),
+            **ui_sdk_env,
+        }
+        if pure_direct:
+            # The direct standard-A2A hop addresses the vendor EMS itself.
+            ui_server_url = args.server_url or resolved_config.ems_a2a_base
+        elif args.ems:
+            ui_server_url = args.server_url or resolved_config.ems_a2a_base
+        else:
+            ui_server_url = args.server_url or f"http://{server_host}:{server_port}"
+        ui_transport = args.transport
+        ui_args = [
+            "--env-file",
+            str(env_path),
+            "--host",
+            args.ui_host,
+            "--port",
+            str(args.ui_port),
+            "--mode",
+            args.mode,
+            "--transport",
+            ui_transport,
+            "--brand",
+            args.brand,
+            "--server-url",
+            ui_server_url,
+            "--protocol",
+            args.protocol,
+        ]
+        if args.ems:
+            # The UI derives each protocol's discovery/transport default: both request
+            # forms address the vendor EMS.
+            ui_args.append("--ems")
+        if args.allow_insecure_bind:
+            ui_args.append("--allow-insecure-bind")
+        if (
+            start(
+                "ui",
+                UI_MODULE,
+                args.ui_port,
+                cli_args=ui_args,
+                probe_host=_probe_host(args.ui_host),
+                reuse=False,
+                extra_env=ui_topology_env,
             )
-            # ``shared.config`` prefers the process environment over the per-run .env, so a launch
-            # shell that sourced the source .env (``set -a``) would otherwise override the hop the
-            # launcher selected. Pin the deployment discovery and the direct endpoint so a stale
-            # export cannot point a standard-A2A run at a local RAN Agent.
-            ui_topology_env = {
-                "A2AT_SAMPLE_DISCOVERY": "ems" if args.ems else args.discovery,
-                "A2AT_SAMPLE_PURE_HOP": resolved_config.pure_hop,
-                "A2AT_SAMPLE_DIRECT_SERVER_URL": (
-                    resolved_config.ems_a2a_base
-                    if pure_direct
-                    else f"http://{server_host}:{server_port}"
-                ),
-                # CLI values must win over an exported shell value; shared.config prefers the
-                # process environment over RUN_DIR/.env, so an un-pinned CLI flag silently loses.
-                "A2AT_SAMPLE_MODEL_MODE": "live",
-                **(
-                    {"A2AT_SAMPLE_INTENT_MODE": args.intent_mode}
-                    if args.intent_mode
-                    else {}
-                ),
-                **(
-                    {"A2AT_SAMPLE_WEBHOOK_HOST": args.webhook_host}
-                    if args.webhook_host
-                    else {}
-                ),
-                **ui_sdk_env,
-            }
-            if pure_direct:
-                # The direct standard-A2A hop addresses the vendor EMS itself.
-                ui_server_url = args.server_url or resolved_config.ems_a2a_base
-            elif args.ems:
-                ui_server_url = args.server_url or resolved_config.ems_a2a_base
-            else:
-                ui_server_url = args.server_url or f"http://{server_host}:{server_port}"
-            ui_transport = args.transport
-            ui_args = [
-                "--env-file",
-                str(env_path),
-                "--host",
-                args.ui_host,
-                "--port",
-                str(args.ui_port),
-                "--scenario",
-                args.scenario,
-                "--mode",
-                args.mode,
-                "--transport",
-                ui_transport,
-                "--brand",
-                args.brand,
-                "--server-url",
-                ui_server_url,
-                "--protocol",
-                args.protocol,
-            ]
-            if args.ems:
-                # The UI derives each protocol's discovery/transport default: both request
-                # forms address the vendor EMS.
-                ui_args.append("--ems")
-            if args.allow_insecure_bind:
-                ui_args.append("--allow-insecure-bind")
-            if (
-                start(
-                    "ui",
-                    UI_MODULE,
-                    args.ui_port,
-                    cli_args=ui_args,
-                    probe_host=_probe_host(args.ui_host),
-                    reuse=False,
-                    extra_env=ui_topology_env,
-                )
-                is None
-            ):
-                return 1
-            ui_proc = processes.get("ui")
+            is None
+        ):
+            return 1
+        ui_proc = processes.get("ui")
 
         # Record every live child, including the UI. Reused processes keep their previous PID;
         # dead PIDs from an older record are dropped instead of being carried forward.
@@ -1597,8 +1592,8 @@ def main() -> int:
             language=args.language,
             protocol_mode=args.protocol,
             trace_token=server_trace_env.get("A2AT_SAMPLE_TRACE_TOKEN", ""),
-            trace_url=_trace_url(args.ui_port) if args.ui else "",
-            ui_port=args.ui_port if args.ui else None,
+            trace_url=_trace_url(args.ui_port),
+            ui_port=args.ui_port,
         )
         persisted = True
 

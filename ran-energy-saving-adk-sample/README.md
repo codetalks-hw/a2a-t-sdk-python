@@ -155,7 +155,7 @@ one wire directory per run.
 | `ADK_MODEL_*` / `A2AT_LLM_*` | model endpoint for ADK turns and SDK structured calls; blank `A2AT_LLM_*` derives from `ADK_MODEL_*` |
 | `A2AT_SAMPLE_EMS_*` | vendor A2A surface, token endpoint, credentials, TLS verification, region, wire log |
 | `A2AT_SAMPLE_WEBHOOK_*` | callback receiver bind address, public URL, token, idle timeout |
-| `A2AT_SAMPLE_TRANSPORT` | `sse` for local runs, `webhook` for a real EMS |
+| `A2AT_SAMPLE_TRANSPORT` | `webhook` by default (mock RAN Agent and EMS); `sse` is an explicit local override |
 | `A2AT_SAMPLE_LONG_TASK_TRACKING`, `A2AT_SAMPLE_TASK_POLL_INTERVAL_SECONDS` | keep tracking a remote Task; background poll interval (120 s) |
 | `A2AT_SAMPLE_AUTH_TOKEN` / `A2AT_SAMPLE_SERVER_AUTH_TOKEN` | optional bearer tokens of the UI and the local server; the UI token is empty by default and only needed beyond loopback |
 | `A2AT_SAMPLE_TRACE_SOURCE`, `A2AT_SAMPLE_TRACE_SPAN_LEVEL` | sample-only trace vs `both` (adds SDK spans); Langfuse export level |

@@ -347,6 +347,8 @@ def test_missing_env_file_uses_offline_defaults(tmp_path: Path) -> None:
     config = load_config(env_path=tmp_path / "missing.env")
 
     assert config.model_mode == MODEL_MODE_LIVE
+    assert config.language == "en-US"
+    assert config.transport == "webhook"
     assert config.http_timeout_seconds == DEFAULT_HTTP_TIMEOUT_SECONDS == 300.0
     assert config.llm_timeout_seconds == DEFAULT_LLM_TIMEOUT_SECONDS == 180.0
     assert config.llm_max_attempts == DEFAULT_LLM_MAX_ATTEMPTS == 1

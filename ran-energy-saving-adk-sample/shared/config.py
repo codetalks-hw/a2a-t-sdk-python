@@ -20,7 +20,7 @@ from typing import Literal
 from dotenv import dotenv_values
 
 from shared.run_constants import (
-    LANGUAGE_ZH,
+    LANGUAGE_EN,
     PROTOCOL_A2A_T,
     SERVER_PROTOCOL_MODES,
     SUPPORTED_LANGUAGES,
@@ -749,7 +749,7 @@ class SampleConfig:
     adk_model_api_key: str
     adk_model_output_schema_with_tools: str = DEFAULT_ADK_OUTPUT_SCHEMA_WITH_TOOLS
     discovery: str = DISCOVERY_DIRECT
-    transport: str = TRANSPORT_SSE
+    transport: str = TRANSPORT_WEBHOOK
     intent_mode: str = INTENT_MODE_PROCESSED
     decision_instruction_mode: str = DEFAULT_DECISION_INSTRUCTION_MODE
     trace_span_level: str = DEFAULT_TRACE_SPAN_LEVEL
@@ -847,7 +847,7 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
     if model_mode not in SUPPORTED_MODEL_MODES:
         raise ValueError(f"Unsupported {MODEL_MODE_ENV_KEY}: {model_mode}; expected one of {SUPPORTED_MODEL_MODES}")
 
-    language = _env_choice(values, LANGUAGE_ENV_KEY, LANGUAGE_ZH, SUPPORTED_LANGUAGES)
+    language = _env_choice(values, LANGUAGE_ENV_KEY, LANGUAGE_EN, SUPPORTED_LANGUAGES)
 
     discovery = _env_choice(values, DISCOVERY_ENV_KEY, DISCOVERY_DIRECT, SUPPORTED_DISCOVERY_MODES)
 
@@ -862,7 +862,7 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
             f"{PURE_HOP_ENV_KEY}=direct is the local RAN Agent hop and cannot be combined with "
             f"{DISCOVERY_ENV_KEY}=ems; omit the key to call the vendor directly"
         )
-    transport = _env_choice(values, TRANSPORT_ENV_KEY, TRANSPORT_SSE, SUPPORTED_TRANSPORTS)
+    transport = _env_choice(values, TRANSPORT_ENV_KEY, TRANSPORT_WEBHOOK, SUPPORTED_TRANSPORTS)
 
     protocol_mode = _env_choice(
         values, PROTOCOL_MODE_ENV_KEY, PROTOCOL_A2A_T, SERVER_PROTOCOL_MODES, lower=True

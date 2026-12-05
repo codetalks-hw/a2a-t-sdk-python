@@ -168,6 +168,28 @@ def test_the_web_ui_serves_both_protocols_by_default() -> None:
     assert args.protocol == PROTOCOL_MODE_BOTH
 
 
+def test_parser_serves_the_web_ui_by_default() -> None:
+    """The launcher is UI-only; --ui is kept as a compatibility flag for launch scripts."""
+    assert run_demo._build_parser().parse_args([]).ui is True
+
+
+def test_parser_transport_reads_the_env_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every deployment key has the same precedence: CLI > shell > .env."""
+    monkeypatch.delenv("A2AT_SAMPLE_TRANSPORT", raising=False)
+    parser = run_demo._build_parser(values={"A2AT_SAMPLE_TRANSPORT": "sse"})
+
+    assert parser.parse_args([]).transport == "sse"
+
+
+def test_discovery_ems_without_the_ems_flag_is_rejected() -> None:
+    """Otherwise the launcher starts a local server the client never uses."""
+    parser = run_demo._build_parser()
+    args = parser.parse_args(["--discovery", "ems"])
+
+    with pytest.raises(SystemExit):
+        run_demo._validate_run_args(args, parser)
+
+
 def test_parser_uses_the_configured_ui_port_default() -> None:
     """An explicit ``--ui-port`` overrides the configured default."""
     parser = run_demo._build_parser(default_ui_port=18080)
@@ -1031,6 +1053,52 @@ def test_local_both_defaults_to_the_direct_ran_hop(
     ui = _FakeChild.started[modules.index("web.serve")]["env"]
     assert ui["A2AT_SAMPLE_PURE_HOP"] == "direct"
     assert ui["A2AT_SAMPLE_DIRECT_SERVER_URL"] == "http://127.0.0.1:8000"
+
+
+def test_local_run_defaults_to_the_webhook_transport(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The mock RAN Agent pushes status updates, so webhook is the local default as well."""
+    env_file = tmp_path / "source.env"
+    env_file.write_text("A2AT_SAMPLE_WEBHOOK_PORT=9000\n", encoding="utf-8")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    _FakeChild.started = []
+
+    def configure(mp: pytest.MonkeyPatch) -> None:
+        local = _resolved_config()
+        local.discovery = "direct"
+        local.transport = "webhook"
+        local.pure_hop = "direct"
+        local.ems_region = None
+        local.ems_a2a_base = ""
+        mp.setattr("shared.config.load_config", lambda **_: local)
+
+    monkeypatch.setattr(run_demo, "RUN_DIR", run_dir)
+    monkeypatch.setattr(run_demo, "PID_FILE", run_dir / "pids.json")
+    monkeypatch.setattr(sys, "argv", [
+        "run_demo.py",
+        "--env-file",
+        str(env_file),
+        "--ui",
+        "--ui-port",
+        "18080",
+    ])
+    monkeypatch.setattr(run_demo, "_preflight", lambda *_: True)
+    monkeypatch.setattr(run_demo, "_warm_live_model", lambda _config: None)
+    monkeypatch.setattr(run_demo, "_port_open", lambda *a, **k: False)
+    monkeypatch.setattr(run_demo, "_wait_port", lambda *a, **k: True)
+    monkeypatch.setattr(run_demo, "_pid_alive", lambda _pid: True)
+    monkeypatch.setattr(run_demo, "_stop_pids", lambda pids: len(pids))
+    monkeypatch.setattr(run_demo.subprocess, "Popen", _FakeChild)
+    configure(monkeypatch)
+
+    code = run_demo.main()
+
+    assert code == 0
+    modules = [str(call["command"][2]) for call in _FakeChild.started]
+    command = _FakeChild.started[modules.index("web.serve")]["command"]
+    assert command[command.index("--transport") + 1] == "webhook"
 
 
 def test_both_ems_passes_the_pure_message_mode_override_to_the_ui(

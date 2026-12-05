@@ -54,7 +54,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--env-file", type=Path, required=True, help="per-run .env written by the launcher")
     parser.add_argument("--host", default="127.0.0.1", help="bind host")
     parser.add_argument("--port", type=int, required=True, help="bind port")
-    parser.add_argument("--scenario", required=True, choices=list(SUPPORTED_SCENARIO_NAMES))
+    parser.add_argument(
+        "--scenario",
+        default="night",
+        choices=list(SUPPORTED_SCENARIO_NAMES),
+        help="scenario preselected by the page (default: night)",
+    )
     parser.add_argument(
         "--mode",
         required=True,
