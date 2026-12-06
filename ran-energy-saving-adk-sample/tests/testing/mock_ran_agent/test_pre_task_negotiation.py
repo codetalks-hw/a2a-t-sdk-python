@@ -727,6 +727,53 @@ async def test_a_repeated_semantic_rejection_still_creates_no_task() -> None:
     assert server.accept_attempts == 2
 
 
+async def test_a_repeated_semantic_rejection_yields_to_the_deterministic_agreement() -> None:
+    """A false-negative LLM verdict must not block an accept that matches the proposal."""
+    gate, server = _gate(_SemanticRejectingServer(always=True), served_region="A2ATestRegion")
+    server.task_params = {
+        "operationType": "Modify",
+        "region": "A2ATestRegion",
+        "guaranteedThroughputTarget": "{00:00~24:00,10Mbps}",
+        "backgroundEvent": "power outage from 08:00 to 18:00",
+        "siteList": "LTE_RF_1039",
+    }
+    task = Task(
+        id="task-1",
+        context_id=CONTEXT_ID,
+        status=TaskStatus(state=TaskState.TASK_STATE_WORKING),
+    )
+    await gate.handle(
+        _make_context(_initial_message(_modify_prompt("{00:00-24:00, 10Mbps}")), current_task=task)
+    )
+
+    server.task_params = {
+        "operationType": "Modify",
+        "region": "A2ATestRegion",
+        "guaranteedThroughputTarget": (
+            "{00:00~08:00,10Mbps}, {08:00~18:00,2Mbps}, {18:00~24:00,10Mbps}"
+        ),
+        "backgroundEvent": "power outage from 08:00 to 18:00",
+        "siteList": "LTE_RF_1039",
+    }
+    accept = _negotiation_message(
+        NegotiationPerformative.ACCEPT,
+        round_number=1,
+        template_uri=FEASIBILITY_NEGOTIATION_ACCEPT_REJECT_URI,
+        prompt=_EMS_FEASIBILITY_ACCEPT_TEXT,
+    )
+    input_required = Task(
+        id="task-1",
+        context_id=CONTEXT_ID,
+        status=TaskStatus(state=TaskState.TASK_STATE_INPUT_REQUIRED),
+    )
+
+    outcome = await gate.handle(_make_context(accept, current_task=input_required))
+
+    assert server.accept_attempts == 2
+    assert outcome.modify_prompt is not None
+    assert "2Mbps" in outcome.modify_prompt
+
+
 async def test_an_accept_that_still_names_an_unserved_area_creates_no_task() -> None:
     """A refilled value cannot smuggle an unserved area past the business precheck.
 
@@ -978,6 +1025,170 @@ async def test_task_scoped_accept_continues_the_existing_task_as_a_modify() -> N
     assert outcome.modify_params is not None
     assert outcome.modify_params["operationType"] == "Modify"
     assert server.accept_calls
+
+
+#: The EMS client sends one ``-T`` extension per message: an accept carries Negotiation-T only.
+_EMS_FEASIBILITY_ACCEPT_TEXT = (
+    "## Feasibility Negotiation Result\n"
+    "Accept\n\n"
+    "## Feasibility Assessment Result Confirmation\n"
+    "Accepted per the server's first alternative: the guaranteed throughput target is reduced "
+    "from 10Mbps to 2Mbps only inside the declared power-outage window 08:00-18:00."
+)
+
+
+def _modify_prompt(target: str) -> str:
+    return (
+        "## Operation Type\nModify\n\n## Task Type\nRAN energy saving\n\n"
+        "## Task Object\nA2ATestRegion\n\n## Task Context\n"
+        f'Site list: ["LTE_RF_1039"], Rate guarantee target: {target}, '
+        "Background event: power outage from 08:00 to 18:00.\n"
+    )
+
+
+async def test_task_scoped_accept_without_task_t_rebuilds_the_agreed_target() -> None:
+    """The real EMS accept carries only Negotiation-T; the server must still continue the Modify."""
+    gate, server = _gate(served_region="A2ATestRegion")
+    server.task_params = {
+        "operationType": "Modify",
+        "region": "A2ATestRegion",
+        "guaranteedThroughputTarget": "{00:00~24:00,10Mbps}",
+        "backgroundEvent": "power outage from 08:00 to 18:00",
+        "siteList": "LTE_RF_1039",
+    }
+    task = Task(
+        id="task-1",
+        context_id=CONTEXT_ID,
+        status=TaskStatus(state=TaskState.TASK_STATE_WORKING),
+    )
+    first = await gate.handle(
+        _make_context(_initial_message(_modify_prompt("{00:00-24:00, 10Mbps}")), current_task=task)
+    )
+    assert first.task_updates
+
+    server.task_params = {
+        "operationType": "Modify",
+        "region": "A2ATestRegion",
+        "guaranteedThroughputTarget": (
+            "{00:00~08:00,10Mbps}, {08:00~18:00,2Mbps}, {18:00~24:00,10Mbps}"
+        ),
+        "backgroundEvent": "power outage from 08:00 to 18:00",
+        "siteList": "LTE_RF_1039",
+    }
+    accept = _negotiation_message(
+        NegotiationPerformative.ACCEPT,
+        round_number=1,
+        template_uri=FEASIBILITY_NEGOTIATION_ACCEPT_REJECT_URI,
+        prompt=_EMS_FEASIBILITY_ACCEPT_TEXT,
+    )
+    input_required = Task(
+        id="task-1",
+        context_id=CONTEXT_ID,
+        status=TaskStatus(state=TaskState.TASK_STATE_INPUT_REQUIRED),
+    )
+
+    outcome = await gate.handle(_make_context(accept, current_task=input_required))
+
+    assert outcome.modify_prompt is not None
+    assert "2Mbps" in outcome.modify_prompt
+    rebuilt_prompt = server.task_calls[-1][0]
+    assert "08:00-18:00" in rebuilt_prompt
+    assert "2Mbps" in rebuilt_prompt
+
+
+async def test_task_scoped_accept_above_the_floor_continues_the_negotiation() -> None:
+    """A 5Mbps accept for a ten-hour outage is still infeasible and must ask again."""
+    gate, server = _gate(served_region="A2ATestRegion")
+    server.task_params = {
+        "operationType": "Modify",
+        "region": "A2ATestRegion",
+        "guaranteedThroughputTarget": "{00:00~24:00,10Mbps}",
+        "backgroundEvent": "power outage from 08:00 to 18:00",
+        "siteList": "LTE_RF_1039",
+    }
+    task = Task(
+        id="task-1",
+        context_id=CONTEXT_ID,
+        status=TaskStatus(state=TaskState.TASK_STATE_WORKING),
+    )
+    await gate.handle(
+        _make_context(_initial_message(_modify_prompt("{00:00-24:00, 10Mbps}")), current_task=task)
+    )
+
+    server.task_params = {
+        "operationType": "Modify",
+        "region": "A2ATestRegion",
+        "guaranteedThroughputTarget": (
+            "{00:00~08:00,10Mbps}, {08:00~18:00,5Mbps}, {18:00~24:00,10Mbps}"
+        ),
+        "backgroundEvent": "power outage from 08:00 to 18:00",
+        "siteList": "LTE_RF_1039",
+    }
+    accept = _negotiation_message(
+        NegotiationPerformative.ACCEPT,
+        round_number=1,
+        template_uri=FEASIBILITY_NEGOTIATION_ACCEPT_REJECT_URI,
+        prompt=(
+            "## Feasibility Negotiation Result\nAccept\n\n"
+            "## Feasibility Assessment Result Confirmation\n"
+            "The guaranteed throughput target is reduced one step from 10Mbps to 5Mbps only "
+            "inside the declared power-outage window 08:00-18:00."
+        ),
+    )
+    input_required = Task(
+        id="task-1",
+        context_id=CONTEXT_ID,
+        status=TaskStatus(state=TaskState.TASK_STATE_INPUT_REQUIRED),
+    )
+
+    outcome = await gate.handle(_make_context(accept, current_task=input_required))
+
+    assert outcome.modify_prompt is None
+    assert outcome.task_updates
+    metadata = _metadata(outcome.task_updates[0].message)
+    session = metadata[NEGOTIATION_CONTEXT_METADATA_KEY]
+    assert session["round"] == 2
+    assert session["performative"] == NegotiationPerformative.PROPOSE.value
+
+
+async def test_information_accept_without_task_t_rebuilds_the_region() -> None:
+    """An EMS information accept names the chosen region in prose; the server must apply it."""
+    gate, server = _gate(served_region="A2ATestRegion")
+    server.task_params = {
+        "operationType": "Create",
+        "region": "RegionA",
+        "guaranteedThroughputTarget": "{00:00~07:00,2Mbps}, {07:00~18:00,10Mbps}",
+    }
+    prompt = (
+        "## Operation Type\nCreate\n\n## Task Object\nRegionA\n\n## Task Context\n"
+        "Rate guarantee target: {00:00-07:00, 2Mbps}, {07:00-18:00, 10Mbps}.\n"
+    )
+    proposal = _assert_no_task(
+        await gate.handle(_make_context(_initial_message(prompt)))
+    )
+    assert _metadata(proposal)[TEMPLATE_URI_METADATA_KEY] == INFORMATION_NEGOTIATION_PROPOSE_URI
+
+    server.task_params = {
+        "operationType": "Create",
+        "region": "A2ATestRegion",
+        "guaranteedThroughputTarget": "{00:00~07:00,2Mbps}, {07:00~18:00,10Mbps}",
+    }
+    accept = _negotiation_message(
+        NegotiationPerformative.ACCEPT,
+        round_number=1,
+        template_uri=INFORMATION_NEGOTIATION_ACCEPT_REJECT_URI,
+        prompt=(
+            "## Information Negotiation Result\nAccept\n\n"
+            "## Information Negotiation Result in Detail\nRegion: A2ATestRegion."
+        ),
+    )
+
+    outcome = await gate.handle(_make_context(accept))
+
+    assert outcome.short_circuit is False
+    assert outcome.task_request is not None
+    rebuilt_prompt = server.task_calls[-1][0]
+    assert "## Task Object\nA2ATestRegion" in rebuilt_prompt
 
 
 async def test_modify_follow_up_rejects_a_completed_task() -> None:

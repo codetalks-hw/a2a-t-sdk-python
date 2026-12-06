@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,6 +79,9 @@ from shared.trace_propagation import TracePropagationMiddleware
 from shared.traced_llm import register_traced_providers
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 
 from testing.mock_ran_agent.negotiation_policy import NegotiationState, PolicyDecision
 from testing.mock_ran_agent.pre_task_negotiation import PreTaskNegotiationHandler, TaskTPrecheck
@@ -103,8 +106,63 @@ SERVER_ENV_PREFIX: Final[str] = "a2at-ran-energy-saving-env-"
 
 _LOGGER = logging.getLogger("ran_energy_saving.server_app")
 
+#: Vendor-style session endpoint the EMS client PUTs its credentials to. The endpoint is public:
+#: the client has no bearer token until it has fetched one from here.
+EMS_SESSION_PATH: Final[str] = "/rest/plat/smapp/v1/sessions"
+
+#: Lifetime the mock session endpoint advertises, in seconds.
+EMS_SESSION_EXPIRES_SECONDS: Final[int] = 1800
+
+#: Token handed out when no service token is configured. The bearer middleware is disabled in
+#: that case, but the client still rejects an empty ``accessSession``.
+EMS_SESSION_FALLBACK_TOKEN: Final[str] = "mock-ems-session"
+
 #: Routes that stay public when the server requires a bearer token.
-SERVER_PUBLIC_PATHS: Final[frozenset[str]] = frozenset({"/", "/health", "/ready", AGENT_CARD_WELL_KNOWN_PATH})
+SERVER_PUBLIC_PATHS: Final[frozenset[str]] = frozenset(
+    {"/", "/health", "/ready", AGENT_CARD_WELL_KNOWN_PATH, EMS_SESSION_PATH}
+)
+
+
+def build_ems_session_route(auth_token: str) -> Route:
+    """Build the public ``PUT`` session endpoint of the reference EMS.
+
+    The vendor issues the bearer token here after a password grant; the A2A routes then require
+    that same token. The mock accepts any non-empty ``userName``/``value`` because there is no
+    user directory, and returns the configured service token so the bearer middleware stays
+    unchanged.
+
+    Args:
+        auth_token: service token the A2A routes expect; empty on an unsecured server.
+
+    Returns:
+        The route serving ``EMS_SESSION_PATH``.
+    """
+
+    async def issue_session(request: Request) -> JSONResponse:
+        """Validate the grant and return the service token."""
+        try:
+            payload = await request.json()
+        except (ValueError, TypeError):
+            return JSONResponse({"error": "invalid session request"}, status_code=400)
+        if not isinstance(payload, Mapping):
+            return JSONResponse({"error": "invalid session request"}, status_code=400)
+        user_name = payload.get("userName")
+        value = payload.get("value")
+        if (
+            not isinstance(user_name, str)
+            or not user_name.strip()
+            or not isinstance(value, str)
+            or not value.strip()
+        ):
+            return JSONResponse({"error": "userName and value are required"}, status_code=401)
+        return JSONResponse(
+            {
+                "accessSession": auth_token.strip() or EMS_SESSION_FALLBACK_TOKEN,
+                "expires": EMS_SESSION_EXPIRES_SECONDS,
+            }
+        )
+
+    return Route(EMS_SESSION_PATH, issue_session, methods=["PUT"])
 
 
 @dataclass(frozen=True)
@@ -246,11 +304,13 @@ def build_rest_app(
     auth_token: str = "",
     observability_config: Any | None = None,
 ) -> Starlette:
-    """Build the Starlette app with the AgentCard routes and the A2A REST routes.
+    """Build the Starlette app with the AgentCard, session and A2A REST routes.
 
-    The push-notification machinery is assembled unconditionally: it idles in SSE mode and is used
-    when a client registers a webhook. The sender's HTTP client is closed by the app lifespan; the
-    optional Run Explorer emitter is flushed and stopped there too.
+    The public session endpoint issues the service token the vendor hands to an EMS client, so the
+    bearer middleware below stays unchanged. The push-notification machinery is assembled
+    unconditionally: it idles in SSE mode and is used when a client registers a webhook. The
+    sender's HTTP client is closed by the app lifespan; the optional Run Explorer emitter is
+    flushed and stopped there too.
 
     Args:
         agent_card: card served at the well-known A2A route.
@@ -293,6 +353,7 @@ def build_rest_app(
 
     routes = [
         *create_agent_card_routes(agent_card),
+        build_ems_session_route(auth_token),
         *create_rest_routes(cast(Any, request_handler)),
     ]
     app = Starlette(

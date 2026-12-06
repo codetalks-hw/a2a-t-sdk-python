@@ -10,7 +10,7 @@ A deployment replaces this class with its own checks over its Task-T schema.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 from a2a_t.core.validation_pipeline import FilledParamData
@@ -22,7 +22,7 @@ from ossagent.business.served_areas import (
     serves_area,
 )
 from protocol.negotiation_kind import NegotiationKind
-from protocol.target_grammar import find_segments
+from protocol.target_grammar import find_segments, find_windows
 from shared import energy_rules
 
 from testing.mock_ran_agent.pre_task_negotiation import PrecheckFinding
@@ -151,12 +151,37 @@ def _deterministic_negotiation_kind(
     background = data.get("backgroundEvent")
     if isinstance(background, str):
         hours = energy_rules.outage_duration_hours(background)
-        rates = [segment[2] for segment in segments]
+        windows = find_windows(background)
+        # The feasibility rule is about the rate the network must hold *during* the outage. A
+        # target split around the outage keeps the normal rate outside it; reading those rates too
+        # would make every negotiated accept look infeasible again.
+        rates = _rates_inside_windows(segments, windows)
         if groups:
-            rates.extend(segment[2] for group in groups for segment in group)
+            rates.extend(
+                _rates_inside_windows([segment for group in groups for segment in group], windows)
+            )
         if energy_rules.is_outage_infeasible(hours, rates):
             return NegotiationKind.FEASIBILITY
     return None
+
+
+def _rates_inside_windows(
+    segments: Sequence[tuple[int, int, float]],
+    windows: Sequence[tuple[str, str]],
+) -> list[float]:
+    """Return the guaranteed rates of the segments that intersect an outage window.
+
+    Without a parseable window the caller's full rate list is kept, so a malformed background
+    event degrades to the previous conservative behaviour instead of hiding an infeasibility.
+    """
+    if not windows:
+        return [rate for _, _, rate in segments]
+    bounds = [(_minutes(start), _minutes(end)) for start, end in windows]
+    return [
+        rate
+        for start, end, rate in segments
+        if any(window_start < end and window_end > start for window_start, window_end in bounds)
+    ]
 
 
 def _conflict_data(

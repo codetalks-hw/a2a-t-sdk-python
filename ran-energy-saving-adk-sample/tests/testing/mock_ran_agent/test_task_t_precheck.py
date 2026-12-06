@@ -267,6 +267,34 @@ def test_cross_site_overlapping_windows_are_not_a_target_conflict() -> None:
     assert finding.kind is NegotiationKind.FEASIBILITY
 
 
+def test_the_feasibility_rule_reads_only_the_rates_inside_the_outage() -> None:
+    """A feasible out-of-outage rate must not keep an agreed outage rate in negotiation."""
+    kind = _deterministic_negotiation_kind(
+        {
+            "guaranteedThroughputTarget": (
+                "{00:00~08:00,10Mbps}, {08:00~18:00,2Mbps}, {18:00~24:00,10Mbps}"
+            ),
+            "backgroundEvent": "power outage from 08:00 to 18:00",
+        }
+    )
+
+    assert kind is None
+
+
+def test_an_outage_rate_above_the_floor_still_opens_the_negotiation() -> None:
+    """Splitting the target must not hide an infeasible rate inside the outage."""
+    kind = _deterministic_negotiation_kind(
+        {
+            "guaranteedThroughputTarget": (
+                "{00:00~08:00,10Mbps}, {08:00~18:00,5Mbps}, {18:00~24:00,10Mbps}"
+            ),
+            "backgroundEvent": "power outage from 08:00 to 18:00",
+        }
+    )
+
+    assert kind is NegotiationKind.FEASIBILITY
+
+
 def test_overlapping_windows_within_one_site_still_open_a_target_negotiation() -> None:
     """The site scope must not hide a real overlap inside one site entry."""
     prompt = (

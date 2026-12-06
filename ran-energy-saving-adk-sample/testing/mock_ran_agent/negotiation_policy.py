@@ -37,6 +37,7 @@ from protocol.negotiation_kind import (
     PROPOSE_TEMPLATE_URI_BY_KIND,
     NegotiationKind,
 )
+from shared.energy_rules import FEASIBILITY_OUTAGE_HOURS, FEASIBILITY_RATE_MBPS
 from shared.run_constants import MAX_ROUNDS
 
 #: Policy action of one decision.
@@ -253,11 +254,14 @@ def _initial_decision(state: NegotiationState) -> PolicyDecision:
             "time-segment target, or accept a revised target."
         )
     else:
+        # The client derives its agreement from this text (a concrete rate lets it accept the
+        # vendor's alternative instead of conceding a step of its own).
         text = (
             "The feasibility negotiation found that the requested guaranteed throughput target "
             "cannot be satisfied together with the declared background event (power outage). "
-            "Please accept an alternative: lower the guaranteed rate during the outage window, or "
-            "shorten the required outage duration."
+            "Please accept an alternative: lower the guaranteed rate during the outage window to "
+            f"{FEASIBILITY_RATE_MBPS:g}Mbps, or shorten the required outage duration to at most "
+            f"{FEASIBILITY_OUTAGE_HOURS:g} hours."
         )
     return PolicyDecision(
         "propose",

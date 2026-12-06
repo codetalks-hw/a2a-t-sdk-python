@@ -98,6 +98,13 @@ def test_information_propose_lists_the_missing_items() -> None:
     assert "siteList" in content.text
 
 
+def test_the_initial_feasibility_proposal_names_the_floor_rate() -> None:
+    """The client derives its agreement from the proposal, so the alternative must be concrete."""
+    content = _proposal(decide(_state(NegotiationKind.FEASIBILITY)))
+
+    assert "2Mbps" in content.text
+
+
 @pytest.mark.parametrize("kind", list(NegotiationKind))
 def test_client_accept_executes_the_task(kind: NegotiationKind) -> None:
     decision = decide(_state(kind, inbound=ACCEPT))

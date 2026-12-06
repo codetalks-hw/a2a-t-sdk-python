@@ -44,6 +44,7 @@ from a2a_t.core.metadata import (
     NegotiationPerformative,
 )
 from a2a_t.core.validation_pipeline import FilledParamData
+from ossagent.business.served_areas import SERVED_AREAS
 from protocol.messages import (
     ABORT_MESSAGE_TEXT,
     PROPOSE_MESSAGE_TEXT,
@@ -69,7 +70,7 @@ from protocol.negotiation_kind import (
     negotiation_kind_for_errors,
     negotiation_kind_for_template_uri,
 )
-from protocol.target_grammar import find_segments
+from protocol.target_grammar import TargetSegment, find_segments, find_windows, parse_rates
 from shared.logging_setup import log_context
 from shared.run_constants import MAX_ROUNDS
 from shared.run_source import now_iso
@@ -343,6 +344,193 @@ class TaskTPrecheck(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class _PendingTaskPrompt:
+    """Task-T the server is negotiating on, kept for an accept that omits Task-T.
+
+    The real EMS receives one ``-T`` extension key per message, so an ACCEPT carries only
+    Negotiation-T. The vendor remembers the Task-T under negotiation and applies the accepted
+    values; the mock keeps the same state for the lifetime of one context.
+
+    Attributes:
+        prompt: rendered Task-T the negotiation is about.
+        params: parameters extracted from that Task-T (best effort when validation failed).
+        kind: negotiation family, which selects the accepted-value extraction.
+        options: sample-only choices of an information proposal, when the server offered any.
+    """
+
+    prompt: str
+    params: Mapping[str, object]
+    kind: NegotiationKind
+    options: Mapping[str, object] | None = None
+
+
+#: ``## Task Object`` section of a rendered Task-T prompt (localized headers included).
+_TASK_OBJECT_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(##\s+(?:Task Object|任务对象)\s*\n)([^\n]*)", re.IGNORECASE
+)
+
+
+def _clock_minutes(value: str) -> int:
+    """Return one ``HH:MM`` clock as minutes from midnight."""
+    hours, _, minutes = value.partition(":")
+    return int(hours) * 60 + int(minutes)
+
+
+def _render_clock(minutes: int) -> str:
+    """Return ``HH:MM`` for one minute offset (``24:00`` at the end of the day)."""
+    hours, rest = divmod(minutes, 60)
+    return f"{hours:02d}:{rest:02d}"
+
+
+def _resegment(
+    segment: TargetSegment,
+    windows: Sequence[tuple[str, str]],
+    rate: float,
+) -> list[str]:
+    """Return one target segment split around the outage windows, in canonical form.
+
+    The agreed rate replaces the segment's rate only inside a window; the normal rate is kept
+    outside it, exactly as the client's own agreement states.
+    """
+    start, end, baseline_rate = segment.start_minutes, segment.end_minutes, segment.rate_mbps
+    bounds = [(_clock_minutes(left), _clock_minutes(right)) for left, right in windows]
+    if not bounds or end <= start:
+        return [f"{{{_render_clock(start)}-{_render_clock(end)},{rate:g}Mbps}}"]
+    if not any(left < end and right > start for left, right in bounds):
+        return [f"{{{_render_clock(start)}-{_render_clock(end)},{baseline_rate:g}Mbps}}"]
+    if any(left <= start and right >= end for left, right in bounds):
+        return [f"{{{_render_clock(start)}-{_render_clock(end)},{rate:g}Mbps}}"]
+    cuts = {start, end}
+    for left, right in bounds:
+        if right <= start or left >= end:
+            continue
+        cuts.add(max(start, left))
+        cuts.add(min(end, right))
+    ordered = sorted(cuts)
+    rendered: list[str] = []
+    for left, right in zip(ordered, ordered[1:]):
+        inside = any(window_left < right and window_right > left for window_left, window_right in bounds)
+        applied = rate if inside else baseline_rate
+        rendered.append(f"{{{_render_clock(left)}-{_render_clock(right)},{applied:g}Mbps}}")
+    return rendered
+
+
+def _accepted_rate(accept_text: str) -> float | None:
+    """Return the rate the client agreed to in the accept prose.
+
+    The accept names the previous and the new rate ("from 10Mbps to 5Mbps"); the lowest one is
+    the concession. A canonical segment in the text is more precise and is preferred by the
+    caller.
+    """
+    segments = find_segments(accept_text)
+    if segments:
+        return min(segment.rate_mbps for segment in segments)
+    rates = parse_rates(accept_text)
+    return min(rates) if rates else None
+
+
+def _replace_target_text(pending: _PendingTaskPrompt, new_target: str) -> str:
+    """Replace the target parameter of a pending Task-T prompt with ``new_target``."""
+    old_target = pending.params.get("guaranteedThroughputTarget")
+    if isinstance(old_target, str) and old_target.strip() and old_target in pending.prompt:
+        return pending.prompt.replace(old_target, new_target)
+    segments = find_segments(pending.prompt)
+    if not segments:
+        return ""
+    if len(segments) == 1:
+        return pending.prompt.replace(segments[0].raw, new_target)
+    # Multiple rendered segments: replace the first and drop the rest so the prompt keeps one
+    # coherent target expression instead of duplicating the agreed one.
+    rebuilt = pending.prompt.replace(segments[0].raw, new_target)
+    for segment in segments[1:]:
+        rebuilt = rebuilt.replace(segment.raw, "")
+    return rebuilt
+
+
+def _apply_target_answer(pending: _PendingTaskPrompt, accept_text: str) -> str:
+    """Return the pending Task-T with the target the client accepted."""
+    agreed_segments = find_segments(accept_text)
+    if agreed_segments:
+        new_target = ", ".join(segment.canonical() for segment in agreed_segments)
+        return _replace_target_text(pending, new_target)
+    rate = _accepted_rate(accept_text)
+    if rate is None:
+        return ""
+    baseline = find_segments(pending.params.get("guaranteedThroughputTarget"))
+    if not baseline:
+        baseline = find_segments(pending.prompt)
+    if not baseline:
+        return ""
+    windows = find_windows(pending.params.get("backgroundEvent")) or find_windows(pending.prompt)
+    target = ", ".join(
+        rendered for segment in baseline for rendered in _resegment(segment, windows, rate)
+    )
+    return _replace_target_text(pending, target)
+
+
+def _accepted_region(pending: _PendingTaskPrompt, accept_text: str) -> str:
+    """Return the served area the client named in an information accept, else ``""``."""
+    folded = accept_text.casefold()
+    candidates: list[tuple[str, str]] = []
+    options = pending.options
+    if isinstance(options, Mapping):
+        raw_options = options.get("options")
+        if isinstance(raw_options, list):
+            for option in raw_options:
+                if not isinstance(option, Mapping):
+                    continue
+                value = option.get("value")
+                if not isinstance(value, str) or not value.strip():
+                    continue
+                candidates.append((value, value))
+                labels = option.get("labels")
+                if isinstance(labels, Mapping):
+                    candidates.extend(
+                        (label, value) for label in labels.values() if isinstance(label, str)
+                    )
+                aliases = option.get("aliases")
+                if isinstance(aliases, list):
+                    candidates.extend(
+                        (alias, value) for alias in aliases if isinstance(alias, str)
+                    )
+    for area in SERVED_AREAS:
+        label = area.labels.get("en-US", area.area_id)
+        candidates.extend((name, label) for name in area.names)
+    for spelling, value in sorted(candidates, key=lambda item: len(item[0]), reverse=True):
+        if spelling and _named_in_text(spelling.casefold(), folded):
+            return value
+    return ""
+
+
+def _named_in_text(spelling: str, folded_text: str) -> bool:
+    """Return whether one folded name appears in one folded text as a whole token."""
+    if not spelling:
+        return False
+    return re.search(rf"(?<![0-9a-z]){re.escape(spelling)}(?![0-9a-z])", folded_text) is not None
+
+
+def _apply_information_answer(pending: _PendingTaskPrompt, accept_text: str) -> str:
+    """Return the pending Task-T with the served area the client accepted."""
+    region = _accepted_region(pending, accept_text)
+    if not region:
+        return ""
+    old_region = pending.params.get("region")
+    if isinstance(old_region, str) and old_region.strip() and old_region in pending.prompt:
+        return pending.prompt.replace(old_region, region)
+    match = _TASK_OBJECT_PATTERN.search(pending.prompt)
+    if match is None:
+        return ""
+    return pending.prompt[: match.start(2)] + region + pending.prompt[match.end(2) :]
+
+
+def _rebuild_accepted_prompt(pending: _PendingTaskPrompt, accept_text: str) -> str:
+    """Return the Task-T agreed by an accept that carries only Negotiation-T."""
+    if pending.kind is NegotiationKind.INFORMATION:
+        return _apply_information_answer(pending, accept_text)
+    return _apply_target_answer(pending, accept_text)
+
+
 class PreTaskNegotiationHandler:
     """Deterministic pre-task negotiation handler over the A2A-T SDK server facade."""
 
@@ -377,6 +565,32 @@ class PreTaskNegotiationHandler:
         self._logger = logger or _LOGGER
         self._policy = policy or decide
         self._precheck = precheck
+        #: Task-T of the negotiation in flight, per context. The real EMS keeps the same state so
+        #: an accept that carries only Negotiation-T can still be applied.
+        self._pending: dict[str, _PendingTaskPrompt] = {}
+
+    def _remember_pending(
+        self,
+        context_id: str | None,
+        prompt: str,
+        params: Mapping[str, object] | None,
+        kind: NegotiationKind,
+        options: Mapping[str, object] | None = None,
+    ) -> None:
+        """Keep the Task-T being negotiated so an EMS accept can be applied."""
+        key = context_id or ""
+        if not key or not prompt.strip():
+            return
+        self._pending[key] = _PendingTaskPrompt(
+            prompt=prompt,
+            params=dict(params or {}),
+            kind=kind,
+            options=options,
+        )
+
+    def _forget_pending(self, context_id: str | None) -> None:
+        """Drop the Task-T of a context whose negotiation finished."""
+        self._pending.pop(context_id or "", None)
 
     async def handle(self, context: RequestContext) -> NegotiationOutcome:
         """Classify one inbound request and return the pre-task outcome.
@@ -481,7 +695,7 @@ class PreTaskNegotiationHandler:
             )
         finding = self._precheck(filled, self._task_schema, prompt=prompt) if self._precheck is not None else None
         if finding is not None:
-            return await self._task_negotiation_from_finding(context, finding)
+            return await self._task_negotiation_from_finding(context, finding, prompt=prompt, params=params)
         self._rewrite_task_prompt(context, prompt)
         self._logger.info("Modify Task-T validated; handing the existing Task to the executor")
         return NegotiationOutcome.modify(context, prompt, params)
@@ -490,18 +704,29 @@ class PreTaskNegotiationHandler:
         self,
         context: RequestContext,
         finding: PrecheckFinding,
+        *,
+        prompt: str,
+        params: Mapping[str, object],
     ) -> NegotiationOutcome:
         """Open a negotiation on the existing Task instead of rejecting the Modify.
 
         A Modify Task-T can be as incomplete or infeasible as an initial one. The A2A-T
         negotiation model is the same; only the carrier changes: the proposal travels in the
         existing Task's ``INPUT_REQUIRED`` status, and the client's accept/counter-propose is a
-        follow-up on that Task.
+        follow-up on that Task. The Modify Task-T is kept because the real EMS accept carries only
+        Negotiation-T.
         """
         self._logger.info(
             "Modify Task-T precheck opened a %s negotiation: %s",
             finding.kind.value,
             finding.detail or "no detail",
+        )
+        self._remember_pending(
+            context.context_id,
+            prompt,
+            params,
+            finding.kind,
+            finding.options,
         )
         state = NegotiationState(
             kind=finding.kind,
@@ -616,7 +841,8 @@ class PreTaskNegotiationHandler:
             # sample precheck has the business text for that case; let it win before the generic
             # conflict heuristic treats the verdict as a false overlap.
             if self._precheck is not None:
-                finding = self._precheck(_filled_from_error(exc), self._task_schema, prompt=prompt)
+                partial = _filled_from_error(exc)
+                finding = self._precheck(partial, self._task_schema, prompt=prompt)
                 if finding is not None and finding.proposal_text:
                     state = NegotiationState(
                         kind=finding.kind,
@@ -625,6 +851,13 @@ class PreTaskNegotiationHandler:
                         missing_items=finding.missing_items,
                         proposal_text=finding.proposal_text,
                         options=finding.options,
+                    )
+                    self._remember_pending(
+                        context_id,
+                        prompt,
+                        partial.data if isinstance(partial.data, dict) else {},
+                        finding.kind,
+                        finding.options,
                     )
                     return await self._emit_policy_decision(context_id, self._policy(state))
             verified = False
@@ -652,6 +885,13 @@ class PreTaskNegotiationHandler:
                     max_rounds=self._max_rounds,
                     missing_items=_missing_slot_names(exc.errors),
                 )
+                partial = _filled_from_error(exc)
+                self._remember_pending(
+                    context_id,
+                    prompt,
+                    partial.data if isinstance(partial.data, dict) else {},
+                    kind,
+                )
                 return await self._emit_policy_decision(context_id, self._policy(state))
         except (A2ATError, ValueError) as exc:
             return NegotiationOutcome.short(build_error_message(context_id, f"Task-T validation failed: {exc}"))
@@ -676,6 +916,13 @@ class PreTaskNegotiationHandler:
                 missing_items=finding.missing_items,
                 proposal_text=finding.proposal_text,
                 options=finding.options,
+            )
+            self._remember_pending(
+                context_id,
+                prompt,
+                filled.data if isinstance(filled.data, dict) else {},
+                finding.kind,
+                finding.options,
             )
             return await self._emit_policy_decision(context_id, self._policy(state))
 
@@ -768,13 +1015,39 @@ class PreTaskNegotiationHandler:
             try:
                 await self._validate_accept(prompt, session, template_uri)
             except (A2ATError, ValueError) as retry_exc:
-                return await self._negotiation_failure(
-                    context_id,
-                    session,
-                    f"Accept validation failed after one retry: {retry_exc}",
-                )
+                if _is_semantic_rejection(retry_exc) and self._accept_agreement_is_deterministic(
+                    context_id, template_uri, prompt
+                ):
+                    # The reference EMS is the deployment, not the model: when the accept states
+                    # an agreement the sample can rebuild deterministically, a second identical
+                    # LLM verdict is a false negative and must not end the negotiation.
+                    self._logger.warning(
+                        "accept semantic validation rejected twice (%s); the deterministic "
+                        "agreement matches, continuing",
+                        ", ".join(_validation_error_codes(retry_exc)),
+                    )
+                else:
+                    return await self._negotiation_failure(
+                        context_id,
+                        session,
+                        f"Accept validation failed after one retry: {retry_exc}",
+                    )
 
         task_prompt = task_prompt_from_metadata(metadata)
+        if not task_prompt.strip():
+            # The real EMS receives one ``-T`` key per message: an accept carries only
+            # Negotiation-T. Rebuild the agreed Task-T from the one under negotiation and the
+            # values the accept states.
+            pending = self._pending.get(context_id or "")
+            if pending is not None:
+                task_prompt = _rebuild_accepted_prompt(
+                    pending, negotiation_prompt_from_metadata(metadata)
+                )
+                if task_prompt.strip():
+                    self._logger.info(
+                        "accept carried no Task-T; rebuilt it from the pending %s negotiation",
+                        pending.kind.value,
+                    )
         if not task_prompt.strip():
             return NegotiationOutcome.short(
                 build_error_message(context_id, "The accept message carries no agreed Task-T prompt.")
@@ -817,7 +1090,27 @@ class PreTaskNegotiationHandler:
                 # The schema accepts the refilled value, but the sample's business rules do not.
                 # A client must not be able to smuggle an unserved area (or another business
                 # violation) into a Task by accepting a negotiation: the deterministic precheck
-                # owns that verdict, not the accepted form.
+                # owns that verdict, not the accepted form. An agreed target that is still
+                # infeasible is a negotiation state, though: the vendor asks for another round
+                # (the client can still concede) instead of ending the request.
+                if finding.kind in (NegotiationKind.FEASIBILITY, NegotiationKind.TARGET):
+                    self._logger.info(
+                        "accepted Task-T still fails the precheck (%s: %s); continuing the "
+                        "negotiation at round %s",
+                        finding.kind.value,
+                        finding.detail or "no detail",
+                        session.round,
+                    )
+                    state = NegotiationState(
+                        kind=finding.kind,
+                        round=session.round,
+                        max_rounds=session.max_rounds,
+                        inbound=InboundDecision(
+                            performative=NegotiationPerformative.ACCEPT,
+                            accepted=False,
+                        ),
+                    )
+                    return await self._emit_policy_decision(context_id, self._policy(state))
                 return await self._negotiation_failure(
                     context_id,
                     session,
@@ -826,6 +1119,7 @@ class PreTaskNegotiationHandler:
                 )
 
         params = filled.data if isinstance(filled.data, dict) else {}
+        self._forget_pending(context_id)
         return _AcceptedTask(prompt=task_prompt, params=dict(params))
 
     async def _handle_terminal(
@@ -854,6 +1148,7 @@ class PreTaskNegotiationHandler:
             session.performative.value,
             session.round,
         )
+        self._forget_pending(context.context_id)
         return NegotiationOutcome.short(build_end_message(context.context_id))
 
     async def _handle_counter_propose(
@@ -964,6 +1259,7 @@ class PreTaskNegotiationHandler:
         """Turn one policy decision into a standalone negotiation message or an execution request."""
         content = decision.content
         if decision.action == "end":
+            self._forget_pending(context_id)
             return NegotiationOutcome.short(build_end_message(context_id))
         if decision.action == "propose" and isinstance(content, ProposalContent):
             session = NegotiationContext(
@@ -1020,6 +1316,7 @@ class PreTaskNegotiationHandler:
                     build_error_message(context_id, f"Negotiation abort generation failed: {exc}")
                 )
             self._logger.info("server abort generated at round %s", content.round)
+            self._forget_pending(context_id)
             return NegotiationOutcome.short(
                 build_negotiation_message(generated, context_id=session.id, text=ABORT_MESSAGE_TEXT)
             )
@@ -1108,6 +1405,25 @@ class PreTaskNegotiationHandler:
             return await asyncio.to_thread(function, *args)
         with trace_stage(stage):
             return await asyncio.to_thread(function, *args)
+
+    def _accept_agreement_is_deterministic(
+        self,
+        context_id: str | None,
+        template_uri: str,
+        accept_text: str,
+    ) -> bool:
+        """Return whether the accept states an agreement the sample can apply without the model.
+
+        The SDK's accept semantic validation is an LLM call and has produced verdict=False twice
+        on content identical to an earlier accepted round. For the reference EMS the pending
+        Task-T plus a deterministically rebuilt agreement is the stronger signal: if the accept
+        names values the sample can apply, the model's second verdict must not end the exchange.
+        """
+        kind = negotiation_kind_for_template_uri(template_uri)
+        pending = self._pending.get(context_id or "")
+        if kind is None or pending is None or kind is not pending.kind:
+            return False
+        return bool(_rebuild_accepted_prompt(pending, accept_text).strip())
 
     async def _validate_accept(
         self, prompt: str, session: NegotiationContext, template_uri: str

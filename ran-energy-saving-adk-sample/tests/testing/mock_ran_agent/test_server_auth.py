@@ -11,7 +11,7 @@ from a2a.server.agent_execution.context import RequestContext
 from a2a.server.events.event_queue import EventQueue
 from ossagent.runtime.client_runtime import _server_auth_headers
 from shared.config import SampleConfig
-from testing.mock_ran_agent.server_app import build_agent_card, build_rest_app
+from testing.mock_ran_agent.server_app import EMS_SESSION_PATH, build_agent_card, build_rest_app
 
 
 class _NoopExecutor(AgentExecutor):
@@ -74,3 +74,56 @@ def test_the_client_header_follows_the_configured_token(
 
     secured = replace(offline_config, server_auth_token="server-secret")
     assert _server_auth_headers(secured) == {"Authorization": "Bearer server-secret"}
+
+
+async def test_ems_session_endpoint_issues_the_service_token() -> None:
+    """The vendor-style session PUT is public and returns the token the A2A routes accept."""
+    app = _app("server-secret")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        session = await client.put(
+            EMS_SESSION_PATH,
+            json={"grantType": "password", "userName": "operator", "value": "secret"},
+        )
+        token = session.json()["accessSession"]
+        authorized = await client.post(
+            "/message:send",
+            json={},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert session.status_code == 200
+    assert token == "server-secret"
+    assert session.json()["expires"] == 1800
+    assert authorized.status_code != 401
+
+
+async def test_ems_session_endpoint_rejects_invalid_credentials() -> None:
+    """Missing credentials are refused and a malformed body is a client error."""
+    app = _app("server-secret")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        missing = await client.put(EMS_SESSION_PATH, json={"grantType": "password"})
+        malformed = await client.put(
+            EMS_SESSION_PATH,
+            content=b"not-json",
+            headers={"Content-Type": "application/json"},
+        )
+
+    assert missing.status_code == 401
+    assert malformed.status_code == 400
+
+
+async def test_ems_session_endpoint_stays_open_without_a_service_token() -> None:
+    """An unsecured reference server still answers the session PUT with a usable token."""
+    app = _app("")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        session = await client.put(
+            EMS_SESSION_PATH,
+            json={"grantType": "password", "userName": "operator", "value": "secret"},
+        )
+
+    assert session.status_code == 200
+    assert session.json()["accessSession"]
+    assert session.json()["expires"] == 1800
