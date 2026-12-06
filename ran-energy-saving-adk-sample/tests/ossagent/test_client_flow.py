@@ -478,6 +478,51 @@ def test_benign_completion_text_keeps_its_success_state() -> None:
     assert _final_state(batch) == FINAL_STATE_TASK_COMPLETED
 
 
+def _task_reply_with_report(report_text: str) -> dict[str, object]:
+    """Return the normalized event of a blocking reply whose Task embeds the report artifact."""
+    return {
+        "kind": "status",
+        "task_id": "task-1",
+        "context_id": "ctx-1",
+        "state": "TASK_STATE_WORKING",
+        "task": {
+            "id": "task-1",
+            "contextId": "ctx-1",
+            "status": {"state": "TASK_STATE_WORKING"},
+            "artifacts": [
+                {
+                    "artifactId": "report-1",
+                    "name": "energy saving intent report",
+                    "parts": [{"text": report_text}],
+                }
+            ],
+        },
+    }
+
+
+def test_a_task_reply_carrying_a_new_report_completes_the_run() -> None:
+    """A blocking Modify reply returns the Task with its rewritten report; that ends the run."""
+    batch = [_task_reply_with_report("Plan modified on cell-001.")]
+    previous = [_task_reply_with_report("Plan applied on cell-001.")]
+
+    assert _final_state(batch, previous_events=previous) == FINAL_STATE_TASK_COMPLETED
+
+
+def test_a_task_reply_repeating_an_earlier_report_does_not_complete_the_run() -> None:
+    """The reply also carries the previous phase's report unchanged; that copy is not a result."""
+    batch = [_task_reply_with_report("Plan applied on cell-001.")]
+    previous = [_task_reply_with_report("Plan applied on cell-001.")]
+
+    assert _final_state(batch, previous_events=previous) == FINAL_STATE_INCOMPLETE
+
+
+def test_a_task_reply_with_the_only_report_completes_the_run() -> None:
+    """A Modify-only run has no earlier phase, so its embedded report is the phase's result."""
+    batch = [_task_reply_with_report("Plan modified on cell-001.")]
+
+    assert _final_state(batch) == FINAL_STATE_TASK_COMPLETED
+
+
 def _client_negotiation_steps(requests: list[SendMessageRequest]) -> list[tuple[str, int]]:
     steps: list[tuple[str, int]] = []
     for request in requests:
