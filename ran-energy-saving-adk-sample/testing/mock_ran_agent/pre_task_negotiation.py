@@ -370,6 +370,19 @@ _TASK_OBJECT_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(##\s+(?:Task Object|任务对象)\s*\n)([^\n]*)", re.IGNORECASE
 )
 
+#: A clock window the accept reports as the shortened outage alternative.
+_SHORTENED_WINDOW_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?:shorten|shortened|shortening|reduc(?:e|ed|es|tion)|at most|down from|缩短|减至|减少)"
+    r"[^()\n]{0,100}?[\(（]?\s*"
+    r"(?P<start>\d{1,2}:\d{2})\s*(?:~|～|-|–|—|至|到|\bto\b)\s*(?P<end>\d{1,2}:\d{2})",
+    re.IGNORECASE,
+)
+
+#: Background-event line of a rendered Task-T prompt (localized header included).
+_BACKGROUND_EVENT_LINE_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?:Background event|背景事件)[^\n]*", re.IGNORECASE
+)
+
 
 def _clock_minutes(value: str) -> int:
     """Return one ``HH:MM`` clock as minutes from midnight."""
@@ -430,43 +443,105 @@ def _accepted_rate(accept_text: str) -> float | None:
     return min(rates) if rates else None
 
 
-def _replace_target_text(pending: _PendingTaskPrompt, new_target: str) -> str:
-    """Replace the target parameter of a pending Task-T prompt with ``new_target``."""
-    old_target = pending.params.get("guaranteedThroughputTarget")
-    if isinstance(old_target, str) and old_target.strip() and old_target in pending.prompt:
-        return pending.prompt.replace(old_target, new_target)
-    segments = find_segments(pending.prompt)
+def _replace_target_text(prompt: str, params: Mapping[str, object], new_target: str) -> str:
+    """Replace the target parameter of a Task-T prompt with ``new_target``."""
+    old_target = params.get("guaranteedThroughputTarget")
+    if isinstance(old_target, str) and old_target.strip() and old_target in prompt:
+        return prompt.replace(old_target, new_target)
+    segments = find_segments(prompt)
     if not segments:
         return ""
     if len(segments) == 1:
-        return pending.prompt.replace(segments[0].raw, new_target)
+        return prompt.replace(segments[0].raw, new_target)
     # Multiple rendered segments: replace the first and drop the rest so the prompt keeps one
     # coherent target expression instead of duplicating the agreed one.
-    rebuilt = pending.prompt.replace(segments[0].raw, new_target)
+    rebuilt = prompt.replace(segments[0].raw, new_target)
     for segment in segments[1:]:
         rebuilt = rebuilt.replace(segment.raw, "")
     return rebuilt
 
 
+def _replace_first_window(
+    text: str,
+    old_window: tuple[str, str],
+    new_window: tuple[str, str],
+) -> str:
+    """Replace the first written occurrence of one clock window, keeping its separator."""
+    pattern = re.compile(
+        rf"(?P<start>{re.escape(old_window[0])})"
+        r"(?P<between>\s*(?:~|～|-|–|—|至|到|\bto\b)\s*)"
+        rf"(?P<end>{re.escape(old_window[1])})",
+        re.IGNORECASE,
+    )
+
+    def repl(match: re.Match[str]) -> str:
+        return f"{new_window[0]}{match.group('between')}{new_window[1]}"
+
+    return pattern.sub(repl, text, count=1)
+
+
+def _apply_shortened_outage(
+    prompt: str,
+    params: Mapping[str, object],
+    accept_text: str,
+) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """Apply a shortened-outage accept and return the prompt with its effective windows.
+
+    The proposal offers two alternatives; the client may take the non-rate one and shorten the
+    declared outage instead of lowering the rate. The rebuilt Task-T must carry that choice, or
+    the vendor keeps seeing the original ten-hour outage and asks again on the next round.
+    """
+    event = params.get("backgroundEvent")
+    old_windows = find_windows(event) if isinstance(event, str) else ()
+    if not old_windows:
+        return prompt, ()
+    match = _SHORTENED_WINDOW_PATTERN.search(accept_text)
+    if match is None:
+        return prompt, old_windows
+    new_window = (
+        _render_clock(_clock_minutes(match.group("start"))),
+        _render_clock(_clock_minutes(match.group("end"))),
+    )
+    if new_window == old_windows[0]:
+        return prompt, old_windows
+    updated = prompt
+    if isinstance(event, str) and event and event in prompt:
+        updated = prompt.replace(event, _replace_first_window(event, old_windows[0], new_window))
+    if updated == prompt:
+        # The rendered prompt may format the event differently from the extracted parameter; only
+        # edit the background-event line so a target segment with the same clocks is untouched.
+        def repl(line: re.Match[str]) -> str:
+            return _replace_first_window(line.group(0), old_windows[0], new_window)
+
+        updated = _BACKGROUND_EVENT_LINE_PATTERN.sub(repl, prompt, count=1)
+    if updated == prompt:
+        return prompt, old_windows
+    return updated, (new_window,)
+
+
 def _apply_target_answer(pending: _PendingTaskPrompt, accept_text: str) -> str:
-    """Return the pending Task-T with the target the client accepted."""
+    """Return the pending Task-T with the value the client accepted."""
+    prompt, active_windows = _apply_shortened_outage(pending.prompt, pending.params, accept_text)
     agreed_segments = find_segments(accept_text)
     if agreed_segments:
         new_target = ", ".join(segment.canonical() for segment in agreed_segments)
-        return _replace_target_text(pending, new_target)
+        return _replace_target_text(prompt, pending.params, new_target)
     rate = _accepted_rate(accept_text)
     if rate is None:
-        return ""
+        return prompt if prompt != pending.prompt else ""
     baseline = find_segments(pending.params.get("guaranteedThroughputTarget"))
     if not baseline:
-        baseline = find_segments(pending.prompt)
+        baseline = find_segments(prompt)
     if not baseline:
-        return ""
-    windows = find_windows(pending.params.get("backgroundEvent")) or find_windows(pending.prompt)
+        return prompt if prompt != pending.prompt else ""
+    if all(abs(segment.rate_mbps - rate) < 1e-9 for segment in baseline):
+        # The accepted rate is already the task's rate; only the outage may have changed.
+        return prompt
+    windows = active_windows or find_windows(pending.params.get("backgroundEvent")) or find_windows(prompt)
     target = ", ".join(
         rendered for segment in baseline for rendered in _resegment(segment, windows, rate)
     )
-    return _replace_target_text(pending, target)
+    return _replace_target_text(prompt, pending.params, target)
 
 
 def _accepted_region(pending: _PendingTaskPrompt, accept_text: str) -> str:

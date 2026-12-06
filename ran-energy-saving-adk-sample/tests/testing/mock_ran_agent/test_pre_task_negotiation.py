@@ -1151,6 +1151,58 @@ async def test_task_scoped_accept_above_the_floor_continues_the_negotiation() ->
     assert session["performative"] == NegotiationPerformative.PROPOSE.value
 
 
+async def test_task_scoped_accept_shortening_the_outage_is_applied() -> None:
+    """The client may accept the non-rate alternative; the rebuilt Task-T must carry it."""
+    gate, server = _gate(served_region="A2ATestRegion")
+    server.task_params = {
+        "operationType": "Modify",
+        "region": "A2ATestRegion",
+        "guaranteedThroughputTarget": "{00:00~24:00,10Mbps}",
+        "backgroundEvent": "power outage from 08:00 to 18:00",
+        "siteList": "LTE_RF_1039",
+    }
+    task = Task(
+        id="task-1",
+        context_id=CONTEXT_ID,
+        status=TaskStatus(state=TaskState.TASK_STATE_WORKING),
+    )
+    await gate.handle(
+        _make_context(_initial_message(_modify_prompt("{00:00-24:00, 10Mbps}")), current_task=task)
+    )
+
+    server.task_params = {
+        "operationType": "Modify",
+        "region": "A2ATestRegion",
+        "guaranteedThroughputTarget": "{00:00~24:00,10Mbps}",
+        "backgroundEvent": "power outage from 08:00 to 12:00",
+        "siteList": "LTE_RF_1039",
+    }
+    accept = _negotiation_message(
+        NegotiationPerformative.ACCEPT,
+        round_number=1,
+        template_uri=FEASIBILITY_NEGOTIATION_ACCEPT_REJECT_URI,
+        prompt=(
+            "## Feasibility Negotiation Result\nAccept\n\n"
+            "## Feasibility Assessment Result Confirmation\n"
+            "Accepted the second alternative handling strategy: the declared power-outage "
+            "background event is shortened to at most 4 hours (08:00-12:00 on Day 2, down from "
+            "08:00-18:00). The requested guaranteed throughput target of 10 Mbps over "
+            "00:00-24:00 is kept unchanged."
+        ),
+    )
+    input_required = Task(
+        id="task-1",
+        context_id=CONTEXT_ID,
+        status=TaskStatus(state=TaskState.TASK_STATE_INPUT_REQUIRED),
+    )
+
+    outcome = await gate.handle(_make_context(accept, current_task=input_required))
+
+    assert outcome.modify_prompt is not None
+    rebuilt_prompt = server.task_calls[-1][0]
+    assert "from 08:00 to 12:00" in rebuilt_prompt
+
+
 async def test_information_accept_without_task_t_rebuilds_the_region() -> None:
     """An EMS information accept names the chosen region in prose; the server must apply it."""
     gate, server = _gate(served_region="A2ATestRegion")
