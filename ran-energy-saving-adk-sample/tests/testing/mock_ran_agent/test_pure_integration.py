@@ -184,9 +184,10 @@ async def test_a_pure_send_request_answers_the_input_required_round() -> None:
         finally:
             await runtime.aclose()
 
-    # A non-streaming send only observes the reply that carries the Task; the server keeps it
-    # WORKING, so the client correctly reports an incomplete observation rather than a completion.
-    assert result.final_state == FINAL_STATE_INCOMPLETE
+    # A non-streaming send observes the reply that carries the Task; the reply embeds the report
+    # artifact, so the client now reads that embedded report as the phase's result (the same
+    # behaviour a blocking EMS Modify relies on) and the observation completes.
+    assert result.final_state == FINAL_STATE_TASK_COMPLETED
     assert any(
         event.get("state") == "TASK_STATE_WORKING" for event in result.events
     )
