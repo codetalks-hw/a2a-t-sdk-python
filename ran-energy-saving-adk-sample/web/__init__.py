@@ -1,1 +1,1 @@
-"""Web UI host of the RAN energy-saving sample (presentation, tester wiring and status)."""
+"""OSS Agent Web Console: chat UI, scripted tester, acceptance corpus and status."""

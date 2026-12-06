@@ -9,7 +9,7 @@ import {
   caseIdMatches,
   matchesCaseQuery,
   parseCaseIdQuery,
-} from "../../testing/tester/catalog_query.js";
+} from "../../web/tester/catalog_query.js";
 
 const ids = (text) => {
   const ranges = parseCaseIdQuery(text);

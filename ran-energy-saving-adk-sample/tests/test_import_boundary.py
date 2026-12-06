@@ -1,8 +1,8 @@
 """Import-boundary tests between the OSS Agent and its demo surrounds.
 
 The OSS Agent (``ossagent``), the shared infrastructure (``shared``) and the shared protocol
-vocabulary (``protocol``) must not load the testing surrounds (``testing``) or the Web UI
-(``web``) at import time. The tester may depend on the product, never the other way around.
+vocabulary (``protocol``) must not load the Web Console (``web``, including its tester and
+corpus) at import time. The console may depend on the product, never the other way around.
 """
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ def _run(script: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_product_imports_do_not_load_the_testing_or_web_packages() -> None:
-    """The OSS Agent and shared layers never import a demo surround at module import time."""
+def test_product_imports_do_not_load_the_web_console() -> None:
+    """The OSS Agent and shared layers never import the console at module import time."""
     script = """
 import importlib
 import sys
@@ -61,8 +61,7 @@ for name in {modules!r}:
 loaded = sorted(
     module
     for module in sys.modules
-    if module == "testing" or module.startswith("testing.")
-    or module == "web" or module.startswith("web.")
+    if module == "web" or module.startswith("web.")
 )
 assert not loaded, loaded
 print("boundary-ok")

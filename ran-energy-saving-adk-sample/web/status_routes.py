@@ -14,7 +14,7 @@ from typing import Final
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
-from testing.tester.service import EvalBatchManager
+from web.tester.service import EvalBatchManager
 
 #: Static directory of the status page.
 STATUS_DIR: Final[Path] = Path(__file__).resolve().parent / "status"

@@ -47,7 +47,7 @@ curl -sk '<A2AT_SAMPLE_EMS_A2A_BASE>/tasks' \
 `NRDT_Peru_102_63_21_15`、`LTE_81255_Lampsite`、`LTE_RF_1039`、`A2ATestRegion`）。网管会拒绝
 未知站点，只有其服务的站点才会发生协商。请替换：
 
-- `testing/corpus/cases/*.yaml`：`user_input`、期望 intent、`task_t` 与记录的协商轮次；
+- `web/corpus/cases/*.yaml`：`user_input`、期望 intent、`task_t` 与记录的协商轮次；
 - `ossagent/business/scenario.py`：演示请求与 Task-T 的 feasibility context；
 - 任何断言同样文本的本地测试夹具。
 

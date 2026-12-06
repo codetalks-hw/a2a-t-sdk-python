@@ -91,8 +91,8 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
-from testing.corpus.catalog import CaseCatalog
-from testing.tester import build_tester_routes
+from web.corpus.catalog import CaseCatalog
+from web.tester import build_tester_routes
 
 from web.ems_tasks import (
     MODIFIABLE_STATES,

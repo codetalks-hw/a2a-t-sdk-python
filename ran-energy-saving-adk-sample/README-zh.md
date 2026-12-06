@@ -81,8 +81,8 @@ flowchart LR
 | `ossagent/runtime/` | 确定性运行时：client flow、EMS client 与 transport、`RunManager`、SQLite store、指标；`assembly/` 是其 SDK/配置装配辅助 |
 | `ossagent/business/` | 演示场景、区域目录、服务区域、`RunSpec` |
 | `web/` | Web 呈现、run API、wire/trace API、`/status` |
-| `testing/tester/` | `/tester` 控制台：批次、阶段判定、xlsx 报告 |
-| `testing/corpus/` | 100 个手工维护的 YAML 用例及其契约模块 |
+| `web/tester/` | `/tester` 控制台：批次、阶段判定、xlsx 报告 |
+| `web/corpus/` | 100 个手工维护的 YAML 用例及其契约模块 |
 | `protocol/` | 仅共享 A2A/A2A-T 词汇：消息、协商类型、目标语法 |
 | `shared/` | 配置、trace、webhook 接收端、模型工厂、Prometheus 指标 |
 | `langfuse_export/` | 仅供 tester 报告使用的 Langfuse 指标客户端 |
@@ -91,8 +91,8 @@ flowchart LR
 `protocol/` 不依赖运行时；运行时不在模块导入时加载业务资产；
 `ossagent/composition.py` 是唯一的装配点。
 
-`testing/` 是随产品运行的演示代码，不是 pytest 测试：`testing/tester` 提供 `/tester`，
-`testing/corpus` 保存验收用例。pytest 测试与 test-only double 位于 `tests/` 和
+`testing/` 是随产品运行的演示代码，不是 pytest 测试：`web/tester` 提供 `/tester`，
+`web/corpus` 保存验收用例。pytest 测试与 test-only double 位于 `tests/` 和
 `tests/support/`。
 
 ## 4. 快速开始
@@ -175,7 +175,7 @@ uv run ruff check ossagent testing web protocol shared tests run_demo.py
 |---|---|
 | 新增或修改演示场景 | `ossagent/business/scenario.py` 及其 `RunSpec` 期望 |
 | 调整协商规则 | `ossagent/decision/principles.yaml`（同步升版本）与 `decision/prompts/` |
-| 新增验收用例 | `testing/corpus/cases/`；遵守 `testing/corpus/README.md` 的文件名契约 |
+| 新增验收用例 | `web/corpus/cases/`；遵守 `web/corpus/README.md` 的文件名契约 |
 | 调整厂商报文或传输 | `ossagent/runtime/flow/`、`ossagent/runtime/ems_client.py`、`ossagent/runtime/transport/` |
 | 新增配置键 | `shared/config.py`、`env.example`、`run_demo.py` 及配置测试 |
 

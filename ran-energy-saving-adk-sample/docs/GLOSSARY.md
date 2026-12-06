@@ -74,7 +74,7 @@ invent a synonym.
 | English | 中文 | Definition | 说明 |
 |---|---|---|---|
 | **catalog** | catalog（用例目录） | The loaded case directory; reloadable. | 运行中加载的用例目录。 |
-| **corpus** | corpus（语料） | The `testing/corpus/cases/*.yaml` directory. | 语料目录；不是 catalog。 |
+| **corpus** | corpus（语料） | The `web/corpus/cases/*.yaml` directory. | 语料目录；不是 catalog。 |
 | **case** | case（用例） | One YAML case. | 一个 YAML 用例。 |
 | **item** | item（执行项） | One `(case, protocol, round)` execution row. | 一个执行项；不叫 case。 |
 | **batch** | batch（批次） | A set of items. | 一组 item。 |

@@ -55,8 +55,8 @@ test suites in the same workspace at once.
 | `ossagent/runtime/` | deterministic runtime: client flows, EMS client, transports, `RunManager`, SQLite store; `assembly/` holds wiring helpers |
 | `ossagent/business/` | demo scenarios, region catalog, served areas, `RunSpec` |
 | `web/` | Web presentation, run APIs, wire/trace APIs, `/status` |
-| `testing/tester/` | `/tester` acceptance console |
-| `testing/corpus/` | YAML acceptance cases and their contract modules |
+| `web/tester/` | `/tester` acceptance console |
+| `web/corpus/` | YAML acceptance cases and their contract modules |
 | `protocol/` | shared protocol vocabulary: messages, negotiation kinds, target grammar |
 | `shared/` | config, tracing, webhook receiver, model factory, metrics |
 | `tests/` | pytest suite and test-only doubles (`tests/support/`) |
@@ -132,4 +132,4 @@ Sign off with `git commit -s`, and stage only the files you changed.
 | `docs/EMS-INTEGRATION.md` | vendor EMS setup and field failures |
 | `docs/TESTER-ARCHITECTURE.md` | `/tester` batches, corpus and reports |
 | `docs/TRACE-METRICS.md` | wire evidence, spans, metrics and Langfuse |
-| `testing/corpus/README.md` | acceptance-case filename contract |
+| `web/corpus/README.md` | acceptance-case filename contract |

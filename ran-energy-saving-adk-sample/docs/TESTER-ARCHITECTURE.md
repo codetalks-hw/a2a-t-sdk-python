@@ -45,7 +45,7 @@ select cases and protocols → create batch → one client run per (case, protoc
 
 ## 3. Corpus
 
-`testing/corpus/cases/` holds 100 hand-maintained YAML files, ids 1–100. There is no index file
+`web/corpus/cases/` holds 100 hand-maintained YAML files, ids 1–100. There is no index file
 and no generator; the catalog reads the directory, and a contract test enforces the filename
 pattern `<id>-<slug>-[blocked|pass|pass-with-terminology]-[Create|Modify].yaml`.
 
@@ -65,7 +65,7 @@ current case uses it. `task_t` is present in all 100 cases.
 
 ## 4. Report
 
-The workbook is written by `testing/tester/report.py`; labels follow the batch language.
+The workbook is written by `web/tester/report.py`; labels follow the batch language.
 
 | Sheet | When | Content |
 |---|---|---|

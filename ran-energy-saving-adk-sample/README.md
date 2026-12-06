@@ -86,8 +86,8 @@ One run executes this chain:
 | `ossagent/runtime/` | deterministic runtime: client flows, EMS client and transports, `RunManager`, SQLite store, metrics; `assembly/` holds its SDK/config wiring helpers |
 | `ossagent/business/` | demo scenarios, region catalog, served areas, `RunSpec` |
 | `web/` | Web presentation, run APIs, wire/trace APIs, `/status` |
-| `testing/tester/` | `/tester` console: batches, staged verdicts, xlsx report |
-| `testing/corpus/` | 100 hand-maintained YAML cases and their contract modules |
+| `web/tester/` | `/tester` console: batches, staged verdicts, xlsx report |
+| `web/corpus/` | 100 hand-maintained YAML cases and their contract modules |
 | `protocol/` | shared A2A/A2A-T vocabulary only: messages, negotiation kinds, target grammar |
 | `shared/` | config, tracing, webhook receiver, model factory, Prometheus metrics |
 | `langfuse_export/` | metrics-only Langfuse client used by the tester report |
@@ -96,8 +96,8 @@ One run executes this chain:
 `protocol/` does not depend on the runtime, and the runtime does not import business assets at
 module import time; `ossagent/composition.py` is the only place that wires them.
 
-`testing/` is runtime demo code, not the pytest suite: `testing/tester` serves `/tester` and
-`testing/corpus` holds acceptance cases. The pytest suite and its test-only doubles live in
+`testing/` is runtime demo code, not the pytest suite: `web/tester` serves `/tester` and
+`web/corpus` holds acceptance cases. The pytest suite and its test-only doubles live in
 `tests/` and `tests/support/`.
 
 ## 4. Quick start
@@ -183,7 +183,7 @@ is not part of CI, so the local suite is the only automated gate.
 |---|---|
 | Add or edit a demo scenario | `ossagent/business/scenario.py` plus its `RunSpec` expectations |
 | Change negotiation rules | `ossagent/decision/principles.yaml` (bump its version) and `decision/prompts/` |
-| Add an acceptance case | `testing/corpus/cases/`; follow the filename contract in `testing/corpus/README.md` |
+| Add an acceptance case | `web/corpus/cases/`; follow the filename contract in `web/corpus/README.md` |
 | Change vendor framing or transport | `ossagent/runtime/flow/`, `ossagent/runtime/ems_client.py`, `ossagent/runtime/transport/` |
 | Add a configuration key | `shared/config.py`, `env.example`, `run_demo.py`, and the config tests |
 

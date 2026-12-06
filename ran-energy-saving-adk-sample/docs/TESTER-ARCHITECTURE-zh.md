@@ -39,7 +39,7 @@
 
 ## 3. 语料
 
-`testing/corpus/cases/` 有 100 个手工维护的 YAML，id 1–100。没有索引文件，也没有生成器；
+`web/corpus/cases/` 有 100 个手工维护的 YAML，id 1–100。没有索引文件，也没有生成器；
 catalog 直接读目录，契约测试强制文件名
 `<id>-<slug>-[blocked|pass|pass-with-terminology]-[Create|Modify].yaml`。
 
@@ -59,7 +59,7 @@ catalog 直接读目录，契约测试强制文件名
 
 ## 4. 报告
 
-工作簿由 `testing/tester/report.py` 写入；标签跟随批次语言。
+工作簿由 `web/tester/report.py` 写入；标签跟随批次语言。
 
 | 工作表 | 何时生成 | 内容 |
 |---|---|---|

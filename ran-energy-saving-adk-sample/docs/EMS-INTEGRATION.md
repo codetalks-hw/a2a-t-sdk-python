@@ -51,7 +51,7 @@ region (for example `BTS59005G101_246_11_8`, `NRDT_Peru_102_63_21_15`, `LTE_8125
 `LTE_RF_1039`, `A2ATestRegion`). The EMS rejects unknown sites, and a negotiation only happens
 for sites it serves. Replace these names in:
 
-- `testing/corpus/cases/*.yaml`: `user_input`, the expected intent, `task_t` and the recorded
+- `web/corpus/cases/*.yaml`: `user_input`, the expected intent, `task_t` and the recorded
   negotiation rounds;
 - `ossagent/business/scenario.py`: the presentation requests and the Task-T feasibility context;
 - any local test fixture that asserts the same text.

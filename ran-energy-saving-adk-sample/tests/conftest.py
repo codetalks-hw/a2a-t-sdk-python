@@ -16,8 +16,8 @@ SAMPLE_ROOT = Path(__file__).resolve().parents[1]
 if str(SAMPLE_ROOT) not in sys.path:
     sys.path.insert(0, str(SAMPLE_ROOT))
 TESTS_ROOT = Path(__file__).resolve().parent
-# Appended, never prepended: ``tests/ossagent`` and ``tests/testing`` would otherwise shadow the
-# sample's ``ossagent`` and ``testing`` packages.
+# Appended, never prepended: ``tests/ossagent`` and ``tests/web`` would otherwise shadow the
+# sample's ``ossagent`` and ``web`` packages.
 if str(TESTS_ROOT) not in sys.path:
     sys.path.append(str(TESTS_ROOT))
 

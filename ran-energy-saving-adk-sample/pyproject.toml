@@ -53,19 +53,21 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["ossagent*", "protocol*", "shared*", "testing*", "web*", "langfuse_export*"]
+include = ["ossagent*", "protocol*", "shared*", "web*", "langfuse_export*"]
 exclude = ["tests*", "runs*", "docs*", "docs_local*"]
 
 [tool.setuptools.package-data]
 ossagent = ["decision/*.yaml", "decision/prompts/*.md", "understanding/prompts/*.md"]
-testing = [
-    "corpus/cases/*.yaml",
-    "corpus/*.md",
+web = [
+    "presentation/*",
+    "presentation/js/*",
+    "status/*",
     "tester/*.js",
     "tester/*.css",
     "tester/*.html",
+    "corpus/cases/*.yaml",
+    "corpus/*.md",
 ]
-web = ["presentation/*", "presentation/js/*", "status/*"]
 langfuse_export = ["*.md"]
 
 [tool.pytest.ini_options]
