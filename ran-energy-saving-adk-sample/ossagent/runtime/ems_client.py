@@ -578,6 +578,7 @@ class EmsClient:
             "Accept": "application/json",
             "Authorization": f"Bearer {token}",
             "X-Auth-Token": token,
+            "A2A-Version": "1.0",
             **self._traceparent_headers(),
         }
         try:
@@ -616,6 +617,7 @@ class EmsClient:
                 "Accept": "application/json",
                 "Authorization": f"Bearer {token}",
                 "X-Auth-Token": token,
+                "A2A-Version": "1.0",
                 **self._traceparent_headers(span),
             }
             try:
@@ -655,6 +657,7 @@ class EmsClient:
                 "Accept": "application/json",
                 "Authorization": f"Bearer {token}",
                 "X-Auth-Token": token,
+                "A2A-Version": "1.0",
                 **self._traceparent_headers(span),
             }
             # A cancel is issued after the run's observation window, often from another task; the
