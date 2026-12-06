@@ -6,12 +6,19 @@ from dataclasses import replace
 from typing import Any, cast
 
 import httpx
+import pytest
 from a2a.server.agent_execution.agent_executor import AgentExecutor
 from a2a.server.agent_execution.context import RequestContext
 from a2a.server.events.event_queue import EventQueue
 from ossagent.runtime.client_runtime import _server_auth_headers
 from shared.config import SampleConfig
-from testing.mock_ran_agent.server_app import EMS_SESSION_PATH, build_agent_card, build_rest_app
+from testing.mock_ran_agent.server_app import (
+    EMS_SESSION_PATH,
+    SERVE_AGENT_CARD_ENV_KEY,
+    _serve_agent_card_from_env,
+    build_agent_card,
+    build_rest_app,
+)
 
 
 class _NoopExecutor(AgentExecutor):
@@ -24,12 +31,13 @@ class _NoopExecutor(AgentExecutor):
         del context, event_queue
 
 
-def _app(token: str) -> Any:
+def _app(token: str, *, serve_agent_card: bool = True) -> Any:
     card = build_agent_card(host="127.0.0.1", port=8000, secured=bool(token))
     return build_rest_app(
         agent_card=card,
         executor=cast(Any, _NoopExecutor()),
         auth_token=token,
+        serve_agent_card=serve_agent_card,
     )
 
 
@@ -127,3 +135,39 @@ async def test_ems_session_endpoint_stays_open_without_a_service_token() -> None
     assert session.status_code == 200
     assert session.json()["accessSession"]
     assert session.json()["expires"] == 1800
+
+
+async def test_the_mock_can_run_without_the_agent_card() -> None:
+    """An EMS-only run must not expose discovery, while the session and A2A routes keep working."""
+    app = _app("", serve_agent_card=False)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        card = await client.get("/.well-known/agent-card.json")
+        extended = await client.get("/extendedAgentCard", follow_redirects=True)
+        tenant_extended = await client.get("/tenant-a/extendedAgentCard", follow_redirects=True)
+        health = await client.get("/health")
+        session = await client.put(
+            EMS_SESSION_PATH,
+            json={"grantType": "password", "userName": "operator", "value": "secret"},
+        )
+        send = await client.post("/message:send", json={})
+
+    assert card.status_code == 404
+    assert extended.status_code == 404
+    assert tenant_extended.status_code == 404
+    assert health.status_code == 200
+    assert session.status_code == 200
+    assert send.status_code != 404
+
+
+def test_the_agent_card_switch_reads_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The standalone mock can be pinned to EMS-only with one environment key."""
+    monkeypatch.delenv(SERVE_AGENT_CARD_ENV_KEY, raising=False)
+    assert _serve_agent_card_from_env() is True
+
+    for value in ("0", "false", "no", "off", "FALSE"):
+        monkeypatch.setenv(SERVE_AGENT_CARD_ENV_KEY, value)
+        assert _serve_agent_card_from_env() is False
+
+    monkeypatch.setenv(SERVE_AGENT_CARD_ENV_KEY, "1")
+    assert _serve_agent_card_from_env() is True

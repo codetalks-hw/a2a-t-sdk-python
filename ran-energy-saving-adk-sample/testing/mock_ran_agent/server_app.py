@@ -81,7 +81,7 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import Route
+from starlette.routing import BaseRoute, Mount, Route
 
 from testing.mock_ran_agent.negotiation_policy import NegotiationState, PolicyDecision
 from testing.mock_ran_agent.pre_task_negotiation import PreTaskNegotiationHandler, TaskTPrecheck
@@ -112,6 +112,37 @@ EMS_SESSION_PATH: Final[str] = "/rest/plat/smapp/v1/sessions"
 
 #: Lifetime the mock session endpoint advertises, in seconds.
 EMS_SESSION_EXPIRES_SECONDS: Final[int] = 1800
+
+#: Environment key switching the standalone mock to EMS-only (no discovery endpoints).
+#:
+#: An EMS client must never fall back to direct discovery; disabling the AgentCard in the test
+#: bed makes that fallback fail loudly instead of silently reaching the mock.
+SERVE_AGENT_CARD_ENV_KEY: Final[str] = "A2AT_SAMPLE_MOCK_SERVE_AGENT_CARD"
+
+
+def _serve_agent_card_from_env() -> bool:
+    """Return whether the standalone mock should expose the discovery endpoints."""
+    value = os.environ.get(SERVE_AGENT_CARD_ENV_KEY, "1").strip().lower()
+    return value not in {"0", "false", "no", "off"}
+
+
+def _without_extended_agent_card(routes: list[BaseRoute]) -> list[BaseRoute]:
+    """Drop the REST extended-card route and its ``/{tenant}`` alias from one route list."""
+    kept: list[BaseRoute] = []
+    for route in routes:
+        if isinstance(route, Mount):
+            inner = [child for child in route.routes if not _is_extended_card_route(child)]
+            kept.append(Mount(path=route.path, routes=inner))
+            continue
+        if not _is_extended_card_route(route):
+            kept.append(route)
+    return kept
+
+
+def _is_extended_card_route(route: BaseRoute) -> bool:
+    """Return whether one route serves the authenticated extended AgentCard."""
+    path = str(getattr(route, "path", "")).rstrip("/")
+    return path.endswith("/extendedAgentCard")
 
 #: Token handed out when no service token is configured. The bearer middleware is disabled in
 #: that case, but the client still rejects an empty ``accessSession``.
@@ -303,6 +334,7 @@ def build_rest_app(
     trace_emitter: HttpTraceEmitter | FileTraceEmitter | None = None,
     auth_token: str = "",
     observability_config: Any | None = None,
+    serve_agent_card: bool = True,
 ) -> Starlette:
     """Build the Starlette app with the AgentCard, session and A2A REST routes.
 
@@ -320,6 +352,8 @@ def build_rest_app(
         trace_emitter: optional Run Explorer span emitter.
         auth_token: bearer token every A2A route requires; the AgentCard and health routes stay
             public so discovery and probes work.
+        serve_agent_card: serve the well-known AgentCard and the REST extended-card route. An
+            EMS-only test run disables both so direct discovery cannot silently succeed.
     """
     resolved_task_store: TaskStore = task_store if task_store is not None else InMemoryTaskStore()
     push_config_store = SinglePushNotificationConfigStore()
@@ -351,10 +385,13 @@ def build_rest_app(
             config=observability_config,
         )
 
+    rest_routes = list(create_rest_routes(cast(Any, request_handler)))
+    if not serve_agent_card:
+        rest_routes = _without_extended_agent_card(rest_routes)
     routes = [
-        *create_agent_card_routes(agent_card),
+        *(create_agent_card_routes(agent_card) if serve_agent_card else []),
         build_ems_session_route(auth_token),
-        *create_rest_routes(cast(Any, request_handler)),
+        *rest_routes,
     ]
     app = Starlette(
         routes=routes,
@@ -401,6 +438,7 @@ def build_server_runtime(
     protocol_mode: str = PROTOCOL_A2A_T,
     pure_policy: PureTargetPolicy | None = None,
     complete_on_report: bool = False,
+    serve_agent_card: bool = True,
 ) -> ServerRuntime:
     """Assemble the full server runtime.
 
@@ -420,6 +458,7 @@ def build_server_runtime(
             no configured baseline target is used (tests may inject one).
         complete_on_report: publish ``COMPLETED`` after the report instead of keeping the Task
             ``WORKING``. Defaults to the live EMS behaviour; tests may opt into completion.
+        serve_agent_card: serve the discovery endpoints; an EMS-only run turns them off.
 
     Returns:
         The assembled runtime, including the Starlette app.
@@ -503,6 +542,7 @@ def build_server_runtime(
         trace_emitter=trace_emitter,
         auth_token=resolved_config.server_auth_token,
         observability_config=sdk_observability_config(resolved_config),
+        serve_agent_card=serve_agent_card,
     )
     app.state.config = resolved_config
     app.state.prompt_server = prompt_server
@@ -551,6 +591,7 @@ def main() -> None:
                 exc_info=True,
             )
             pure_policy = build_demo_pure_policy(resolved_config.language)
+    serve_agent_card = _serve_agent_card_from_env()
     runtime = build_server_runtime(
         agent_factory=build_server_agent,
         policy=build_demo_negotiation_policy(),
@@ -559,15 +600,18 @@ def main() -> None:
         env_path=resolved_env_path,
         protocol_mode=protocol_mode,
         pure_policy=pure_policy,
+        serve_agent_card=serve_agent_card,
     )
     _LOGGER.info(
-        "starting RAN energy-saving server on %s:%s (model_mode=%s, model=%s, language=%s, task_db=%s)",
+        "starting RAN energy-saving server on %s:%s (model_mode=%s, model=%s, language=%s, "
+        "task_db=%s, agent_card=%s)",
         runtime.config.host,
         runtime.config.port,
         runtime.config.model_mode,
         runtime.config.model_label,
         runtime.config.language,
         runtime.config.task_db_path or "in-memory",
+        "on" if serve_agent_card else "off",
     )
     uvicorn.run(runtime.app, host=runtime.config.host, port=runtime.config.port)
 
