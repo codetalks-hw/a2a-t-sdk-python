@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from shared.webhook_receiver import (
+from ossagent.runtime.webhook.receiver import (
     WebhookPortInUseError,
     WebhookReceiver,
     start_receiver_with_fallback,

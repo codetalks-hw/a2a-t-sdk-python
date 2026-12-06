@@ -29,7 +29,7 @@ from typing import Any
 
 from shared.config import SampleConfig
 from shared.sdk_observability import push_linker
-from shared.webhook_receiver import (
+from ossagent.runtime.webhook.receiver import (
     WebhookReceiver,
     start_receiver_with_fallback,
 )

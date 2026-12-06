@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager, contextmanager
 
 import httpx
 from shared.config import DISCOVERY_DIRECT, MODEL_MODE_LIVE, TRANSPORT_SSE, SampleConfig
-from shared.webhook import (
+from ossagent.runtime.webhook import (
     WebhookRouter,
     WebhookSubscription,
     close_shared_webhooks,

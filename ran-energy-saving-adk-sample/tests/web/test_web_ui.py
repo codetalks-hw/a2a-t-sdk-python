@@ -38,7 +38,7 @@ from ossagent.runtime.store import (
 from shared.config import DISCOVERY_EMS, PURE_HOP_EMS, TRANSPORT_WEBHOOK, SampleConfig
 from shared.models import NegotiationDecision, NegotiationProposeView
 from shared.run_constants import FINAL_STATE_INTENT_NOT_CONFIRMED, PROTOCOL_A2A_T, PROTOCOL_PURE
-from shared.webhook_receiver import WebhookPortInUseError, WebhookReceiver
+from ossagent.runtime.webhook.receiver import WebhookPortInUseError, WebhookReceiver
 from web.app import create_app
 
 CONTEXT_ID = "ctx-web"

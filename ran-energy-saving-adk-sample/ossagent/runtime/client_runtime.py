@@ -76,7 +76,7 @@ from shared.trace import (
 )
 from shared.trace_propagation import inject_outgoing
 from shared.traced_llm import register_traced_providers
-from shared.webhook import SharedWebhook, WebhookSubscription, get_shared_webhook
+from ossagent.runtime.webhook import SharedWebhook, WebhookSubscription, get_shared_webhook
 
 from ossagent.business.run_spec import RunCatalog, RunSpec
 from ossagent.decider.policy import ClientPolicy
@@ -674,7 +674,7 @@ class ClientRuntime:
     async def aclose(self) -> None:
         """Close the HTTP clients and remove the temporary SDK env.
 
-        The webhook receiver is process-owned (see :mod:`shared.webhook`), so a run never
+        The webhook receiver is process-owned (see :mod:`ossagent.runtime.webhook`), so a run never
         stops it; the Web UI application lifespan does.
         """
         if self._closed:
