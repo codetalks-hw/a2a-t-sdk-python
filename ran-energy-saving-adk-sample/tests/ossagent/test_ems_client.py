@@ -196,6 +196,38 @@ async def test_get_task_unwraps_the_task_document_and_cancel_503_is_not_an_error
     await client.aclose()
 
 
+async def test_task_poll_list_and_cancel_carry_the_a2a_version_header() -> None:
+    """Every A2A call names the protocol version, not only ``message:send``.
+
+    A REST surface decides its handler version from ``A2A-Version``; omitting it on the polling
+    and cancel calls made a 1.0-only server answer ``400 VERSION_NOT_SUPPORTED``.
+    """
+    seen: list[tuple[str, str, str]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(200, json={"accessSession": "token-1", "expires": 1800})
+        version = request.headers.get("a2a-version", "")
+        if request.method == "GET" and str(request.url).endswith("/tasks"):
+            seen.append(("list", request.method, version))
+            return httpx.Response(200, json={"tasks": []})
+        if request.method == "GET" and "/tasks/" in str(request.url):
+            seen.append(("get", request.method, version))
+            return httpx.Response(200, json={"task": {"id": "task-1", "status": {"state": "TASK_STATE_WORKING"}}})
+        if request.method == "POST" and str(request.url).endswith(":cancel"):
+            seen.append(("cancel", request.method, version))
+            return httpx.Response(200, json={"id": "task-1", "status": {"state": "TASK_STATE_CANCELED"}})
+        return httpx.Response(404)
+
+    client = _client(httpx.MockTransport(handle))
+
+    await client.get_task("task-1")
+    await client.list_tasks()
+    assert await client.cancel_task("task-1") is True
+    assert seen == [("get", "GET", "1.0"), ("list", "GET", "1.0"), ("cancel", "POST", "1.0")]
+    await client.aclose()
+
+
 async def test_a_non_200_stream_raises_a_protocol_error() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "PUT":
