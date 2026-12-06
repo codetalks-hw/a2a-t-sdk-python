@@ -719,7 +719,7 @@ def create_app(
     resolved_intent_review = True if intent_review is None else intent_review
     # One decision session service per UI process: construction opens SQLite and the first
     # operation runs the schema script, so paying it per run was pure duplication.
-    from ossagent.decision.provider import DecisionSessions
+    from ossagent.decider.provider import DecisionSessions
 
     decision_sessions = DecisionSessions(config.client_db_path)
 

@@ -55,8 +55,8 @@ from shared.run_constants import (
 )
 from shared.task_schema import TASK_PARAM_SCHEMA
 
-from ossagent.decision.grounding import normalize
-from ossagent.decision.policy import agreed_target_value
+from ossagent.decider.grounding import normalize
+from ossagent.decider.policy import agreed_target_value
 from ossagent.runtime.flow.constants import (
     _ERROR_NO_TEMPLATE_URI,
     _ERROR_UNKNOWN_KIND,

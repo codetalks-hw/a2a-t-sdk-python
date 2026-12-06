@@ -15,7 +15,7 @@ from a2a.types import Artifact, Message, Role, Task, TaskState, TaskStatus
 from a2a_t.core.metadata import NegotiationContext, NegotiationPerformative
 from google.adk.sessions.sqlite_session_service import SqliteSessionService
 from ossagent.business.catalog import DemoRunCatalog
-from ossagent.decision.provider import CLIENT_APP_NAME, CLIENT_USER_ID, DecisionTimeoutError
+from ossagent.decider.provider import CLIENT_APP_NAME, CLIENT_USER_ID, DecisionTimeoutError
 from ossagent.runtime.client_flow import ClientFlowResult, CorrectionProvider, CorrectionRequest
 from ossagent.runtime.service import RunConflictError, RunManager
 from ossagent.runtime.service.run_manager import HANDED_OVER
@@ -1115,7 +1115,7 @@ async def test_a_presentation_run_gets_the_shared_basis_and_keeps_the_client_pol
     offline_config: SampleConfig,
 ) -> None:
     """Auto presentation uses the same principles as tester/confirm; the policy still applies."""
-    from ossagent.decision.principles import load_principles
+    from ossagent.decider.principles import load_principles
     from shared.models import DecisionBasis
 
     manager, _, runtimes = _manager(tmp_path, offline_config)

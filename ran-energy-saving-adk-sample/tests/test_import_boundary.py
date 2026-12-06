@@ -17,7 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _PRODUCT_MODULES = (
     "ossagent.runtime.client_runtime",
     "ossagent.runtime.service",
-    "ossagent.decision.provider",
+    "ossagent.decider.provider",
     "ossagent.intent.processor",
     "protocol.messages",
     "shared.config",

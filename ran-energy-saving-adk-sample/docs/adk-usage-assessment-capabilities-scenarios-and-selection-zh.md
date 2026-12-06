@@ -144,10 +144,10 @@ Graph 提供单 invocation 内声明式的节点与边，适合步骤固定、�
 | 结论 | 依据 |
 |---|---|
 | A2A-T 在标准 A2A 上增加 Task-T 与 Negotiation-T | `protocol/messages.py`、`protocol/negotiation_kind.py`、`a2a_t/core/metadata.py`（SDK） |
-| 每 run 一个 App/Runner，进程级共享 SessionService | `ossagent/decision/provider/adk.py`、`ossagent/decision/provider/types.py`、`ossagent/composition.py` |
-| 决策纠正与兜底在 agent 之外 | `ossagent/decision/provider/adk.py`、`ossagent/intent/processor.py`、`shared/model_factory.py` |
+| 每 run 一个 App/Runner，进程级共享 SessionService | `ossagent/decider/provider/adk.py`、`ossagent/decider/provider/types.py`、`ossagent/composition.py` |
+| 决策纠正与兜底在 agent 之外 | `ossagent/decider/provider/adk.py`、`ossagent/intent/processor.py`、`shared/model_factory.py` |
 | session 表与业务表分离；恢复只读 client store | `ossagent/runtime/store/sqlite.py`、`ossagent/runtime/service/run_manager.py` |
-| 调用上限与流关闭 | `ossagent/decision/provider/types.py`、`ossagent/runtime/client_flow.py` |
+| 调用上限与流关闭 | `ossagent/decider/provider/types.py`、`ossagent/runtime/client_flow.py` |
 | ADK 一次运行是 invocation；Graph/Dynamic 都在一次流内 | `adk-docs/docs/runtime/event-loop.md`、`adk-docs/docs/graphs/index.md`、`adk-docs/docs/graphs/dynamic.md` |
 | Dynamic 的 checkpoint 是 session 事件 memoization | `adk-python` `runners.py`（`append_event`）、`workflow/_dynamic_node_scheduler.py` |
 | 恢复前提与工具至少一次 | `adk-docs/docs/runtime/resume.md`、`adk-python` `apps/_configs.py` |

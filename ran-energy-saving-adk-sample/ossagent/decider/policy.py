@@ -29,7 +29,7 @@ from typing import Final
 from protocol.target_grammar import TargetSegment, find_segments, find_windows, parse_rates
 from shared.models import NegotiationAreaOption, NegotiationDecision, NegotiationProposeView
 
-from ossagent.decision.grounding import normalize, present, server_entity_values, server_target_rates
+from ossagent.decider.grounding import normalize, present, server_entity_values, server_target_rates
 
 #: Task-T fields the server owns. The model may only restate a value the server itself offers, or
 #: a value the operator's own intent already states.

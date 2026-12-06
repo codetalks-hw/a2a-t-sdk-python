@@ -79,8 +79,8 @@ from shared.traced_llm import register_traced_providers
 from shared.webhook import SharedWebhook, WebhookSubscription, get_shared_webhook
 
 from ossagent.business.run_spec import RunCatalog, RunSpec
-from ossagent.decision.policy import ClientPolicy
-from ossagent.decision.provider import (
+from ossagent.decider.policy import ClientPolicy
+from ossagent.decider.provider import (
     AdkDecisionProvider,
     ConfirmingDecisionProvider,
     DecisionSessions,

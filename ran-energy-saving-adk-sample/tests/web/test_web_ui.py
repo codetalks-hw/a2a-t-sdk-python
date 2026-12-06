@@ -29,7 +29,7 @@ from ossagent.business.scenario import (
     get_scenario,
     resolve_user_request,
 )
-from ossagent.decision.provider import ManualDecisionProvider
+from ossagent.decider.provider import ManualDecisionProvider
 from ossagent.runtime.client_flow import ClientFlowResult
 from ossagent.runtime.store import (
     ClientRunRecord,

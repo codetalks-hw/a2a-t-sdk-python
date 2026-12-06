@@ -10,8 +10,8 @@ from typing import Any
 from a2a_t.core.metadata import NegotiationContext
 from shared.models import DecisionBasis, NegotiationDecision, NegotiationProposeView
 
-from ossagent.decision.provider.adk import AdkDecisionProvider
-from ossagent.decision.provider.types import (
+from ossagent.decider.provider.adk import AdkDecisionProvider
+from ossagent.decider.provider.types import (
     DEFAULT_MANUAL_TIMEOUT_SECONDS,
     DecisionTimeoutError,
     NegotiationDecisionProvider,

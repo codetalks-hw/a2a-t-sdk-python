@@ -63,8 +63,8 @@ from ossagent.business.scenario import (
 from ossagent.business.scenario import (
     SCENARIO_INFORMATION_SPEC as _INFORMATION_SPEC_BASE,
 )
-from ossagent.decision.policy import ClientPolicy
-from ossagent.decision.provider import (
+from ossagent.decider.policy import ClientPolicy
+from ossagent.decider.provider import (
     DecisionProviderError,
     DecisionTimeoutError,
 )
@@ -2707,8 +2707,8 @@ async def test_a_model_entity_change_is_dropped_and_the_information_accept_is_re
 
 async def test_a_case_condition_grounds_an_entity_change() -> None:
     """The case's frozen conditions are a legitimate source for an information reply."""
-    from ossagent.decision.decision_model import build_decision_model
-    from ossagent.decision.provider import AdkDecisionProvider
+    from ossagent.decider.decision_model import build_decision_model
+    from ossagent.decider.provider import AdkDecisionProvider
     from shared.models import DecisionBasis
 
     from tests.support.adk_fake_model import build_fake_model

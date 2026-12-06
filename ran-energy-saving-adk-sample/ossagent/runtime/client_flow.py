@@ -7,7 +7,7 @@ The flow owns the protocol correctness of the client side:
 * it consumes the response events — the SSE stream or the webhook pushes plus the non-blocking RPC
   reply — through one normalized event shape;
 * whenever the server sends a pre-task ``Propose``, it asks the configured
-  :class:`~ossagent.decision.provider.NegotiationDecisionProvider` for a decision and renders the
+  :class:`~ossagent.decider.provider.NegotiationDecisionProvider` for a decision and renders the
   matching protocol message with the SDK ``fromText`` generators;
 * an ``accept`` refills the Task-T prompt with ``fromDataWithSchema`` and, on a target or
   feasibility negotiation, carries the corrected value in its accept content; ``reject`` /

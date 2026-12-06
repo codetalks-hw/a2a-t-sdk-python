@@ -128,7 +128,7 @@ def stub_live_models(monkeypatch: pytest.MonkeyPatch) -> None:
     import shared.model_factory as model_factory
 
     monkeypatch.setattr(model_factory, "build_traced_adk_model", traced_model)
-    import ossagent.decision.decision_model as decision_model
+    import ossagent.decider.decision_model as decision_model
     import ossagent.intent.processor as intent_module
     import ossagent.intent.reader as request_understanding
 

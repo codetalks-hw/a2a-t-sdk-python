@@ -3,10 +3,10 @@
 The direct hop has no forwarding agent in front of it: the client talks to the vendor EMS itself, and the
 vendor negotiates in prose. The answer is built in two tiers:
 
-1. a deterministic plan (:mod:`ossagent.decision.pure.concession`) when the terse question has a value the
+1. a deterministic plan (:mod:`ossagent.decider.pure.concession`) when the terse question has a value the
    request itself implies (a rate-quality term, a bare rate, or a long-outage concession);
 2. the ADK decision agent for everything else, sanitized by
-   :func:`ossagent.decision.pure_guard.sanitize_pure_decision` and rendered as free text.
+   :func:`ossagent.decider.pure_guard.sanitize_pure_decision` and rendered as free text.
 
 A value the client does not own is never invented. The EMS owns the network inventory (regions,
 sites, RAT capabilities, frequencies), so when a question asks for one and neither tier can ground
@@ -24,13 +24,13 @@ from typing import Any, Final
 from shared.models import DecisionBasis, NegotiationDecision
 from shared.run_constants import PURE_CLIENT_MAX_ROUNDS
 
-from ossagent.decision.grounding import server_target_rates
-from ossagent.decision.manual_answer import missing_item_labels
-from ossagent.decision.policy import ClientPolicy
-from ossagent.decision.provider import NegotiationDecisionProvider
-from ossagent.decision.pure.concession import plan_pure_answer
-from ossagent.decision.pure.policy import render_pure_answer
-from ossagent.decision.pure_guard import sanitize_pure_decision
+from ossagent.decider.grounding import server_target_rates
+from ossagent.decider.manual_answer import missing_item_labels
+from ossagent.decider.policy import ClientPolicy
+from ossagent.decider.provider import NegotiationDecisionProvider
+from ossagent.decider.pure.concession import plan_pure_answer
+from ossagent.decider.pure.policy import render_pure_answer
+from ossagent.decider.pure_guard import sanitize_pure_decision
 from ossagent.runtime.pure_client_flow import pure_proposal_view
 
 #: Questions the client may answer with "please provide the value" before it rejects.

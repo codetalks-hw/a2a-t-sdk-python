@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from a2a_t.core.metadata import NegotiationContext
-from ossagent.decision.provider import DecisionProviderError
+from ossagent.decider.provider import DecisionProviderError
 from shared.models import NegotiationDecision, NegotiationProposeView
 
 

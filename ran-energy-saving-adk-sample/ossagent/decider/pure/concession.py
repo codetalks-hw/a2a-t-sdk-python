@@ -30,8 +30,8 @@ from protocol.target_grammar import parse_rates
 from shared import energy_rules
 from shared.models import NegotiationProposeView
 
-from ossagent.decision.grounding import server_target_rates
-from ossagent.decision.policy import ClientPolicy
+from ossagent.decider.grounding import server_target_rates
+from ossagent.decider.policy import ClientPolicy
 
 #: The vendor's feasibility floor: a rate at or below this is feasible for a long outage.
 FEASIBILITY_FLOOR_MBPS: Final[float] = energy_rules.FEASIBILITY_RATE_MBPS

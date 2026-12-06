@@ -15,13 +15,13 @@ from typing import Final
 from a2a_t.core.metadata import NegotiationContext
 from shared.models import DecisionBasis, NegotiationDecision, NegotiationProposeView
 
-from ossagent.decision.grounding import server_target_rates
-from ossagent.decision.provider import (
+from ossagent.decider.grounding import server_target_rates
+from ossagent.decider.provider import (
     DEFAULT_MANUAL_TIMEOUT_SECONDS,
     ManualDecisionProvider,
     NegotiationDecisionProvider,
 )
-from ossagent.decision.pure.policy import render_pure_answer
+from ossagent.decider.pure.policy import render_pure_answer
 from ossagent.runtime.client_runtime import MODE_CONFIRM
 from ossagent.runtime.pure_client_flow import pure_proposal_view
 

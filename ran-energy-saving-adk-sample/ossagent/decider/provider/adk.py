@@ -30,9 +30,9 @@ from shared.models import (
 from shared.run_constants import PROTOCOL_A2A_T
 from shared.trace import trace_scope
 
-from ossagent.decision.manual_answer import asks_for_confirmation
-from ossagent.decision.policy import ClientPolicy
-from ossagent.decision.provider.prompts import (
+from ossagent.decider.manual_answer import asks_for_confirmation
+from ossagent.decider.policy import ClientPolicy
+from ossagent.decider.provider.prompts import (
     _STRING_DECISION_FIELDS,
     DECISION_CONSISTENCY_PROMPT,
     _decision_retry_prompt,
@@ -40,7 +40,7 @@ from ossagent.decision.provider.prompts import (
     build_decision_prompt,
     build_manual_answer_prompt,
 )
-from ossagent.decision.provider.types import (
+from ossagent.decider.provider.types import (
     _CONVERSATION_CONTEXT,
     _CURRENT_TASK_T,
     _DECISION_BASIS,
@@ -61,7 +61,7 @@ from ossagent.decision.provider.types import (
 _LOGGER = logging.getLogger("ran_energy_saving.decision_provider")
 
 class AdkDecisionProvider:
-    """Decision provider backed by the ``ossagent.decision.decision_model`` model call.
+    """Decision provider backed by the ``ossagent.decider.decision_model`` model call.
 
     The provider keeps one ADK session per (run, negotiation) pair, so the model sees the previous
     proposals and decisions of the same negotiation without inheriting another run's history.
@@ -95,7 +95,7 @@ class AdkDecisionProvider:
 
         Args:
             agent: Pre-built ADK model object; defaults to
-                ``ossagent.decision.decision_model.build_decision_model`` with the configured model.
+                ``ossagent.decider.decision_model.build_decision_model`` with the configured model.
             model: Model override used when ``agent`` is not supplied (the fake model in tests).
             app_name: ADK application name.
             user_id: ADK user id of every decision session.
@@ -138,7 +138,7 @@ class AdkDecisionProvider:
             if agent_factory is None:
                 raise ValueError(
                     "AdkDecisionProvider needs an agent or an agent_factory; the OSS Agent "
-                    "decision model is part of ossagent.decision."
+                    "decision model is part of ossagent.decider."
                 )
             agent = agent_factory(build_traced_adk_model(model=model))
         # A caller-supplied agent keeps its own instruction, and an agent that already uses an

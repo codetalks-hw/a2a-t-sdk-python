@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 from a2a_t.core.metadata import NegotiationContext
-from ossagent.decision.policy import ClientPolicy
-from ossagent.decision.pure.auto import (
+from ossagent.decider.policy import ClientPolicy
+from ossagent.decider.pure.auto import (
     ASK_TEMPLATE,
     MAX_SERVER_ASKS,
     REJECT_TEMPLATE,

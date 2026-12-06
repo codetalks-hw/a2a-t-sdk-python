@@ -51,7 +51,7 @@ test suites in the same workspace at once.
 |---|---|
 | `ossagent/composition.py` | composition root; the only place business assets are wired to the runtime |
 | `ossagent/intent/` | ADK request reading for display and approval only |
-| `ossagent/decision/` | decision model, `principles.yaml`, policies, pure-A2A strategy |
+| `ossagent/decider/` | decision model, `principles.yaml`, policies, pure-A2A strategy |
 | `ossagent/runtime/` | deterministic runtime: client flows, EMS client, transports, `RunManager`, SQLite store; `assembly/` holds wiring helpers |
 | `ossagent/business/` | demo scenarios, region catalog, served areas, `RunSpec` |
 | `web/` | Web presentation, run APIs, wire/trace APIs, `/status` |

@@ -77,7 +77,7 @@ flowchart LR
 |---|---|
 | `ossagent/composition.py` | 组合根；把业务目录与决策子系统绑定到运行时 |
 | `ossagent/intent/` | ADK 请求读取；仅展示与 approval 1 |
-| `ossagent/decision/` | 决策模型、`principles.yaml`、客户端策略与 grounding 守卫、pure A2A 策略 |
+| `ossagent/decider/` | 决策模型、`principles.yaml`、客户端策略与 grounding 守卫、pure A2A 策略 |
 | `ossagent/runtime/` | 确定性运行时：client flow、EMS client 与 transport、`RunManager`、SQLite store、指标；`assembly/` 是其 SDK/配置装配辅助 |
 | `ossagent/business/` | 演示场景、区域目录、服务区域、`RunSpec` |
 | `web/` | Web 呈现、run API、wire/trace API、`/status` |
@@ -174,7 +174,7 @@ uv run ruff check ossagent testing web protocol shared tests run_demo.py
 | 需求 | 修改位置 |
 |---|---|
 | 新增或修改演示场景 | `ossagent/business/scenario.py` 及其 `RunSpec` 期望 |
-| 调整协商规则 | `ossagent/decision/principles.yaml`（同步升版本）与 `decision/prompts/` |
+| 调整协商规则 | `ossagent/decider/principles.yaml`（同步升版本）与 `decision/prompts/` |
 | 新增验收用例 | `web/corpus/cases/`；遵守 `web/corpus/README.md` 的文件名契约 |
 | 调整厂商报文或传输 | `ossagent/runtime/flow/`、`ossagent/runtime/ems_client.py`、`ossagent/runtime/transport/` |
 | 新增配置键 | `shared/config.py`、`env.example`、`run_demo.py` 及配置测试 |

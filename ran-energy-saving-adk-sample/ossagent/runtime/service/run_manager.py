@@ -69,9 +69,9 @@ from shared.trace_propagation import (
 )
 
 from ossagent.business.run_spec import RunCatalog
-from ossagent.decision.manual_answer import missing_item_labels
-from ossagent.decision.principles import load_principles
-from ossagent.decision.provider import DecisionTimeoutError, sweep_stale_sessions
+from ossagent.decider.manual_answer import missing_item_labels
+from ossagent.decider.principles import load_principles
+from ossagent.decider.provider import DecisionTimeoutError, sweep_stale_sessions
 from ossagent.runtime.client_flow import ClientFlowResult, scripted_correction
 from ossagent.runtime.client_runtime import MODE_AUTO, MODE_CONFIRM, MODE_MANUAL, build_poll_runtime
 from ossagent.runtime.pure_client_flow import build_follow_up_request, pure_proposal_view

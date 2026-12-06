@@ -82,7 +82,7 @@ One run executes this chain:
 |---|---|
 | `ossagent/composition.py` | composition root; binds business catalog and decision subsystem to the runtime |
 | `ossagent/intent/` | ADK request reading; display and approval 1 only |
-| `ossagent/decision/` | decision model, `principles.yaml`, client policy and grounding guards, pure-A2A strategy |
+| `ossagent/decider/` | decision model, `principles.yaml`, client policy and grounding guards, pure-A2A strategy |
 | `ossagent/runtime/` | deterministic runtime: client flows, EMS client and transports, `RunManager`, SQLite store, metrics; `assembly/` holds its SDK/config wiring helpers |
 | `ossagent/business/` | demo scenarios, region catalog, served areas, `RunSpec` |
 | `web/` | Web presentation, run APIs, wire/trace APIs, `/status` |
@@ -182,7 +182,7 @@ is not part of CI, so the local suite is the only automated gate.
 | Task | Where to change |
 |---|---|
 | Add or edit a demo scenario | `ossagent/business/scenario.py` plus its `RunSpec` expectations |
-| Change negotiation rules | `ossagent/decision/principles.yaml` (bump its version) and `decision/prompts/` |
+| Change negotiation rules | `ossagent/decider/principles.yaml` (bump its version) and `decision/prompts/` |
 | Add an acceptance case | `web/corpus/cases/`; follow the filename contract in `web/corpus/README.md` |
 | Change vendor framing or transport | `ossagent/runtime/flow/`, `ossagent/runtime/ems_client.py`, `ossagent/runtime/transport/` |
 | Add a configuration key | `shared/config.py`, `env.example`, `run_demo.py`, and the config tests |

@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 
-from ossagent.decision.provider import DecisionTimeoutError
-from ossagent.decision.pure.confirmation import NO_ADJUSTMENT_TEXT, PureConfirmationAnswer
-from ossagent.decision.pure.policy import render_pure_answer
+from ossagent.decider.provider import DecisionTimeoutError
+from ossagent.decider.pure.confirmation import NO_ADJUSTMENT_TEXT, PureConfirmationAnswer
+from ossagent.decider.pure.policy import render_pure_answer
 from ossagent.runtime.client_runtime import MODE_CONFIRM, MODE_MANUAL
 from shared.models import NegotiationDecision
 

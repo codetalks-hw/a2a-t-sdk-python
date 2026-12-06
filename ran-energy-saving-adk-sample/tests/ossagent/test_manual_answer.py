@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ossagent.decision.manual_answer import (
+from ossagent.decider.manual_answer import (
     missing_item_labels,
     reports_target_conflict,
     requires_operator_decision,

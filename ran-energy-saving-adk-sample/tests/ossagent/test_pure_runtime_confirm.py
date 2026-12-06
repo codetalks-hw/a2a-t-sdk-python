@@ -7,7 +7,7 @@ import asyncio
 from a2a.client.client import ClientCallContext
 from a2a.types import SendMessageRequest
 from ossagent.business.catalog import DemoRunCatalog
-from ossagent.decision.pure.confirmation import PureConfirmationAnswer
+from ossagent.decider.pure.confirmation import PureConfirmationAnswer
 from ossagent.runtime.client_runtime import MODE_CONFIRM, ClientRuntime
 from shared.config import SampleConfig
 from shared.models import NegotiationDecision

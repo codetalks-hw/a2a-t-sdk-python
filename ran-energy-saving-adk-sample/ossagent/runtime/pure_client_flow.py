@@ -28,8 +28,8 @@ from shared.models import NegotiationProposeView
 from shared.server_intent import parse_server_intent
 from shared.trace import PHASE_NEGOTIATION, PHASE_TASK_PROMPT, TraceRecorder, current_trace
 
-from ossagent.decision.grounding import server_target_rates
-from ossagent.decision.manual_answer import reports_target_conflict, requires_operator_decision
+from ossagent.decider.grounding import server_target_rates
+from ossagent.decider.manual_answer import reports_target_conflict, requires_operator_decision
 from ossagent.runtime.client_flow import (
     ClientFlowResult,
     ClientTransport,

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ossagent.decision.policy import ClientPolicy
-from ossagent.decision.pure.concession import plan_pure_answer
+from ossagent.decider.policy import ClientPolicy
+from ossagent.decider.pure.concession import plan_pure_answer
 from shared.models import NegotiationProposeView
 
 

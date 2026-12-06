@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from ossagent.decision.principles import NegotiationPrinciples, load_principles
+from ossagent.decider.principles import NegotiationPrinciples, load_principles
 
 CORPUS_DIR = Path(__file__).resolve().parents[3] / "web" / "corpus"
 PRINCIPLES_PATH = Path(__file__).resolve().parents[3] / "ossagent" / "decision" / "principles.yaml"

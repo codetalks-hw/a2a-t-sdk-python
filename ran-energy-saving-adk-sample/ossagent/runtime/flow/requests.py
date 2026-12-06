@@ -47,8 +47,8 @@ from shared.trace import (
     trace_stage,
 )
 
-from ossagent.decision.grounding import UngroundedValue, find_ungrounded, grounding_reask_text
-from ossagent.decision.provider import (
+from ossagent.decider.grounding import UngroundedValue, find_ungrounded, grounding_reask_text
+from ossagent.decider.provider import (
     AdkDecisionProvider,
     NegotiationDecisionProvider,
     current_decision_basis,

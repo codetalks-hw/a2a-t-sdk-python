@@ -44,7 +44,7 @@ async def test_confirm_builds_a_confirming_provider_around_the_local_model(
 ) -> None:
     """Confirm mode always has the ADK recommendation provider behind the human wait."""
     import ossagent.runtime.client_runtime as client_runtime
-    from ossagent.decision.provider import AdkDecisionProvider, ConfirmingDecisionProvider
+    from ossagent.decider.provider import AdkDecisionProvider, ConfirmingDecisionProvider
 
     async def fake_discover(**kwargs: object) -> DiscoveredAgent:
         del kwargs
@@ -458,7 +458,7 @@ async def test_a_direct_pure_auto_run_negotiates_with_the_decision_agent(
 ) -> None:
     """A direct vendor hop no longer degrades auto to confirm; it answers and falls back to a card."""
     import ossagent.runtime.client_runtime as client_runtime
-    from ossagent.decision.pure.auto import AutoPureAnswer
+    from ossagent.decider.pure.auto import AutoPureAnswer
     from shared.run_constants import PROTOCOL_PURE
 
     async def fake_discover(**kwargs: object) -> DiscoveredAgent:
@@ -500,7 +500,7 @@ async def test_a_direct_pure_agent_run_answers_with_the_decision_agent(
 ) -> None:
     """A tester agent run needs the same agent on the direct RAN hop as on the A2A-T side."""
     import ossagent.runtime.client_runtime as client_runtime
-    from ossagent.decision.pure.auto import AutoPureAnswer
+    from ossagent.decider.pure.auto import AutoPureAnswer
     from shared.run_constants import PROTOCOL_PURE
 
     async def fake_discover(**kwargs: object) -> DiscoveredAgent:
@@ -802,7 +802,7 @@ def test_importing_the_client_runtime_does_not_build_the_decision_model() -> Non
     script = (
         "import sys\n"
         "import ossagent.runtime.client_runtime\n"
-        "assert 'ossagent.decision.decision_model' not in sys.modules, 'decision model imported'\n"
+        "assert 'ossagent.decider.decision_model' not in sys.modules, 'decision model imported'\n"
         "print('client-import-ok')\n"
     )
     env = os.environ.copy()

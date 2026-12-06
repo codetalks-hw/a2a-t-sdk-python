@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from langfuse_export.config import Config as LangfuseConfig
-from ossagent.decision.principles import NegotiationPrinciples, load_principles
+from ossagent.decider.principles import NegotiationPrinciples, load_principles
 from ossagent.runtime.client_runtime import MODE_AUTO
 from ossagent.runtime.run_metrics import build_run_metrics
 from ossagent.runtime.service import STATUS_FAILED, RunManager, RunState

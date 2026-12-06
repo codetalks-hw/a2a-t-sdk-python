@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from ossagent.decision.provider import DecisionSessions
+    from ossagent.decider.provider import DecisionSessions
 
 from shared.config import (
     DECISION_INSTRUCTION_MODE_DYNAMIC,
@@ -43,8 +43,8 @@ async def build_ossagent_runtime(
 ) -> Any:
     """Build one OSS Agent runtime with the sample business catalog."""
     from ossagent.business.catalog import DemoRunCatalog
-    from ossagent.decision.decision_model import build_decision_model
-    from ossagent.decision.policy import ClientPolicy
+    from ossagent.decider.decision_model import build_decision_model
+    from ossagent.decider.policy import ClientPolicy
     from ossagent.intent.processor import build_demo_intent_processor
 
     resolved_config = replace(config, discovery=discovery)
@@ -55,7 +55,7 @@ async def build_ossagent_runtime(
         return build_decision_model(model)
 
     if protocol == PROTOCOL_PURE:
-        from ossagent.decision.pure.confirmation import PureConfirmationAnswer
+        from ossagent.decider.pure.confirmation import PureConfirmationAnswer
 
         run_spec = DemoRunCatalog.from_config(config).spec(
             scenario, language=config.language
@@ -68,7 +68,7 @@ async def build_ossagent_runtime(
             if mode == MODE_CONFIRM:
                 from shared.model_factory import build_traced_adk_model
 
-                from ossagent.decision.provider import AdkDecisionProvider
+                from ossagent.decider.provider import AdkDecisionProvider
 
                 recommender = AdkDecisionProvider(
                     model=build_traced_adk_model(config),
@@ -94,8 +94,8 @@ async def build_ossagent_runtime(
             # the acceptance ground; every other run lets the process policy apply.
             from shared.model_factory import build_traced_adk_model
 
-            from ossagent.decision.provider import AdkDecisionProvider
-            from ossagent.decision.pure.auto import build_auto_pure_answer
+            from ossagent.decider.provider import AdkDecisionProvider
+            from ossagent.decider.pure.auto import build_auto_pure_answer
 
             provider = AdkDecisionProvider(
                 model=build_traced_adk_model(config),

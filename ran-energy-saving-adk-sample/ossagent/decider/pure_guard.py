@@ -19,7 +19,7 @@ decision is sanitized before it is rendered:
   read as its answer;
 * the client's throughput floor still applies to the values the answer carries.
 
-The caller renders the sanitized decision with :func:`ossagent.decision.pure.policy.render_pure_answer`.
+The caller renders the sanitized decision with :func:`ossagent.decider.pure.policy.render_pure_answer`.
 """
 
 from __future__ import annotations
@@ -29,14 +29,14 @@ from collections.abc import Mapping
 from protocol.target_grammar import parse_rates
 from shared.models import NegotiationDecision, NegotiationProposeView
 
-from ossagent.decision.grounding import (
+from ossagent.decider.grounding import (
     normalize,
     server_contains,
     server_entity_values,
     server_target_rates,
 )
-from ossagent.decision.manual_answer import asks_for_confirmation, ungrounded_answer_fields
-from ossagent.decision.policy import ClientPolicy
+from ossagent.decider.manual_answer import asks_for_confirmation, ungrounded_answer_fields
+from ossagent.decider.policy import ClientPolicy
 
 
 def _asks_for_confirmation(propose: NegotiationProposeView) -> bool:

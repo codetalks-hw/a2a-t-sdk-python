@@ -17,10 +17,10 @@ from google.adk.models.llm_response import LlmResponse
 from google.adk.sessions.sqlite_session_service import SqliteSessionService
 from google.genai import types
 from ossagent.business.scenario import SCENARIO_INFORMATION, get_scenario
-from ossagent.decision.decision_model import DECISION_INSTRUCTION, build_decision_model
-from ossagent.decision.policy import ClientPolicy
-from ossagent.decision.principles import load_principles
-from ossagent.decision.provider import (
+from ossagent.decider.decision_model import DECISION_INSTRUCTION, build_decision_model
+from ossagent.decider.policy import ClientPolicy
+from ossagent.decider.principles import load_principles
+from ossagent.decider.provider import (
     CLIENT_APP_NAME,
     CLIENT_USER_ID,
     AdkDecisionProvider,
@@ -297,7 +297,7 @@ def test_the_instruction_carries_the_protocol_reply_channel() -> None:
 
 def test_build_decision_prompt_carries_the_client_policy() -> None:
     """The static acceptance policy belongs in the prompt, not in a tool the model can loop on."""
-    from ossagent.decision.policy import ClientPolicy
+    from ossagent.decider.policy import ClientPolicy
 
     prompt = build_decision_prompt(
         _view(), _session(1), policy=ClientPolicy(min_throughput_mbps=2)
@@ -568,7 +568,7 @@ async def test_adk_provider_returns_the_fake_model_decision() -> None:
 async def test_a_turn_stops_after_the_tool_call_budget() -> None:
     """A looping model is cut off and asked once more for the decision itself."""
     from google.adk.agents import LlmAgent
-    from ossagent.decision.decision_model import DECISION_INSTRUCTION
+    from ossagent.decider.decision_model import DECISION_INSTRUCTION
 
     async def test_probe(value: str) -> dict[str, object]:
         """Return a fixed answer; this test only exercises the tool-call budget."""

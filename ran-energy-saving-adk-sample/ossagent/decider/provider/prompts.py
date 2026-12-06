@@ -9,8 +9,8 @@ from a2a_t.core.metadata import NegotiationContext
 from shared.models import DecisionBasis, NegotiationProposeView
 from shared.run_constants import PROTOCOL_A2A_T, PROTOCOL_PURE
 
-from ossagent.decision.manual_answer import missing_item_labels
-from ossagent.decision.policy import MUTABLE_FIELDS, ClientPolicy
+from ossagent.decider.manual_answer import missing_item_labels
+from ossagent.decider.policy import MUTABLE_FIELDS, ClientPolicy
 
 #: Corrective user turn sent once when a live model answers with prose instead of a decision.
 DECISION_RETRY_PROMPT = (
@@ -161,7 +161,7 @@ def build_decision_prompt(
 
     The prompt carries facts only: the proposal and the server options, plus the per-run facts
     when ``include_static_blocks`` is true. Negotiation rules live in the decision basis
-    (:mod:`ossagent.decision.principles`) and the output contract lives in the instruction, so a
+    (:mod:`ossagent.decider.principles`) and the output contract lives in the instruction, so a
     rule is never restated per turn. Dynamic instruction mode moves the per-run facts to the
     instruction and passes ``include_static_blocks=False``; the legacy prompt mode keeps them here.
 

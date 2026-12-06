@@ -51,9 +51,9 @@ from shared.trace import (
     trace_stage,
 )
 
-from ossagent.decision.grounding import UngroundedValue
-from ossagent.decision.policy import ClientPolicy, apply_automated_decision
-from ossagent.decision.provider import DecisionTimeoutError, NegotiationDecisionProvider
+from ossagent.decider.grounding import UngroundedValue
+from ossagent.decider.policy import ClientPolicy, apply_automated_decision
+from ossagent.decider.provider import DecisionTimeoutError, NegotiationDecisionProvider
 from ossagent.runtime.flow.constants import (
     _ERROR_DECISION_WAIT,
     _ERROR_NO_PROPOSE,
