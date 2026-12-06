@@ -55,8 +55,8 @@ flowchart LR
 
 边界：
 
-- `ossagent/` 是产品层；`web/` 与 `testing/` 是集成测试外围（`testing/` 随演示运行；pytest
-  测试在 `tests/`）。
+- `ossagent/` 是产品层；`web/` 是控制台（聊天 UI、脚本化 tester 与用例库；pytest 测试在
+  `tests/`）。
 - `protocol/` 只放共享词汇（消息、协商类型、目标语法），不依赖运行时。
 - `ossagent/composition.py` 是唯一把业务目录与决策子系统绑定到运行时的模块；运行时不在模块
   导入时加载业务资产。
@@ -240,5 +240,5 @@ webhook 端口与公网 URL 成组校验；不一致会报告，除非显式使�
 
 - 单元测试：`uv run pytest tests -q`，使用 `tests/support/` 的 test-only double。
 - 验收：`/tester` 对真机网管执行，覆盖 UC1 与 UC2。
-- 静态检查：`uv run ruff check ossagent testing web protocol shared tests run_demo.py`。
+- 静态检查：`uv run ruff check ossagent web protocol shared tests run_demo.py`。
 - 样例不在 CI 中运行；本地全量套件是唯一自动化门禁。

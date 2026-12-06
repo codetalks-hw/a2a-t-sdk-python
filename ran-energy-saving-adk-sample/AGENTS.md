@@ -39,7 +39,7 @@ uv run run_demo.py --stop
 
 # Tests and lint
 uv run pytest tests -q
-uv run ruff check ossagent testing web protocol shared tests run_demo.py
+uv run ruff check ossagent web protocol shared tests run_demo.py
 ```
 
 Local ports: Web UI `8080`, webhook receiver `9000`. Do not run two full launchers or two full
@@ -47,29 +47,32 @@ test suites in the same workspace at once.
 
 ## Layout
 
-| Path | Role |
-|---|---|
-| `ossagent/composition.py` | composition root; the only place business assets are wired to the runtime |
-| `ossagent/intent/` | ADK request reading for display and approval only |
-| `ossagent/decider/` | decision model, `principles.yaml`, policies, pure-A2A strategy |
-| `ossagent/runtime/` | deterministic runtime: client flows, EMS client, transports, `RunManager`, SQLite store; `assembly/` holds wiring helpers |
-| `ossagent/business/` | demo scenarios, region catalog, served areas, `RunSpec` |
-| `web/` | Web presentation, run APIs, wire/trace APIs, `/status` |
-| `web/tester/` | `/tester` acceptance console |
-| `web/corpus/` | YAML acceptance cases and their contract modules |
-| `protocol/` | shared protocol vocabulary: messages, negotiation kinds, target grammar |
-| `shared/` | config, tracing, webhook receiver, model factory, metrics |
-| `tests/` | pytest suite and test-only doubles (`tests/support/`) |
-| `langfuse_export/` | vendored metrics-only Langfuse client for the tester report |
-| `run_demo.py` | launcher for the Web UI |
+| Key component | Path | Role |
+|---|---|---|
+| **Web Console** | `web/` | chat presentation, run APIs, wire/trace APIs, `/status` |
+| Console · Scripted Tester | `web/tester/` | `/tester` acceptance console |
+| Console · Acceptance corpus | `web/corpus/` | YAML acceptance cases and their contract modules |
+| **Core** | `ossagent/` | composition, intent, decider and client runtime |
+| Core · composition root | `ossagent/composition.py` | the only place business assets are wired to the runtime |
+| Core · Intent understanding | `ossagent/intent/` | ADK request reading for display and approval only |
+| Core · Negotiation Decider | `ossagent/decider/` | decision model, `principles.yaml`, policies, pure-A2A strategy |
+| Core · A2A/A2A-T Client | `ossagent/runtime/` | client flows, EMS client, transports, `RunManager`; `assembly/` holds wiring helpers |
+| Core · Webhook Receiver | `ossagent/runtime/webhook/` | process-level callback receiver and per-run push routing |
+| Core · Task and session store | `ossagent/runtime/store/` | SQLite task/session/history persistence |
+| Core · Demo business assets | `ossagent/business/` | demo scenarios, region catalog, served areas, `RunSpec` |
+| Shared vocabulary | `protocol/` | messages, negotiation kinds, target grammar |
+| Shared infrastructure | `shared/` | config, tracing, model factory, metrics |
+| Observability | `langfuse_export/` | vendored metrics-only Langfuse client for the tester report |
+| RAN Agent | external | vendor EMS; no code in this repository |
+| Tests | `tests/` | pytest suite and test-only doubles (`tests/support/`) |
+| Launcher | `run_demo.py` | launcher for the Web UI |
 
-`testing/` is runtime demo code (acceptance console and corpus), not the pytest suite; tests live
-in `tests/`.
+`web/` is the console (chat UI, tester and corpus), not the pytest suite; tests live in `tests/`.
 
 ## Invariants
 
 1. **Module boundaries.** `protocol/` does not import the runtime or `web/`. Product modules
-   (`ossagent`, `shared`, `protocol`) must not import `web` or `testing` at module import time.
+   (`ossagent`, `shared`, `protocol`) must not import `web` at module import time.
    The runtime may import `ossagent.business.run_spec`, not the concrete catalog modules.
    `tests/test_import_boundary.py` enforces this.
 2. **Deterministic code owns protocol correctness.** LLM output may read the request and propose

@@ -60,8 +60,8 @@ flowchart LR
 
 Boundaries:
 
-- `ossagent/` is the product; `web/` and `testing/` are the integration surround (`testing/`
-  runs with the demo; the pytest suite is `tests/`).
+- `ossagent/` is the product; `web/` is the console (chat UI, scripted tester and corpus; the
+  pytest suite is `tests/`).
 - `protocol/` holds shared vocabulary only (messages, negotiation kinds, target grammar) and
   does not depend on the runtime.
 - `ossagent/composition.py` is the only module that binds the business catalog and the decision
@@ -261,5 +261,5 @@ escape hatch is used.
 
 - Unit tests: `uv run pytest tests -q` with the test-only doubles in `tests/support/`.
 - Acceptance: `/tester` against the real EMS, covering UC1 and UC2.
-- Lint: `uv run ruff check ossagent testing web protocol shared tests run_demo.py`.
+- Lint: `uv run ruff check ossagent web protocol shared tests run_demo.py`.
 - The sample is not part of CI; the local suite is the only automated gate.

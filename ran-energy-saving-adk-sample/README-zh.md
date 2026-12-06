@@ -73,27 +73,30 @@ flowchart LR
 
 ## 3. 目录结构
 
-| 路径 | 职责 |
-|---|---|
-| `ossagent/composition.py` | 组合根；把业务目录与决策子系统绑定到运行时 |
-| `ossagent/intent/` | ADK 请求读取；仅展示与 approval 1 |
-| `ossagent/decider/` | 决策模型、`principles.yaml`、客户端策略与 grounding 守卫、pure A2A 策略 |
-| `ossagent/runtime/` | 确定性运行时：client flow、EMS client 与 transport、`RunManager`、SQLite store、指标；`assembly/` 是其 SDK/配置装配辅助 |
-| `ossagent/business/` | 演示场景、区域目录、服务区域、`RunSpec` |
-| `web/` | Web 呈现、run API、wire/trace API、`/status` |
-| `web/tester/` | `/tester` 控制台：批次、阶段判定、xlsx 报告 |
-| `web/corpus/` | 100 个手工维护的 YAML 用例及其契约模块 |
-| `protocol/` | 仅共享 A2A/A2A-T 词汇：消息、协商类型、目标语法 |
-| `shared/` | 配置、trace、webhook 接收端、模型工厂、Prometheus 指标 |
-| `langfuse_export/` | 仅供 tester 报告使用的 Langfuse 指标客户端 |
-| `run_demo.py` | Web UI 的启动器 |
+| 关键组件 | 路径 | 职责 |
+|---|---|---|
+| **OSS Agent Web Console** | `web/` | 聊天呈现、run API、wire/trace API、`/status` |
+| Console · Scripted Tester | `web/tester/` | `/tester` 控制台：批次、阶段判定、xlsx 报告 |
+| Console · 验收用例 | `web/corpus/` | 100 个手工维护的 YAML 用例及其契约模块 |
+| **OSS Agent Core** | `ossagent/` | 组合根、意图理解、决策器与确定性客户端运行时 |
+| Core · 组合根 | `ossagent/composition.py` | 把业务目录与决策子系统绑定到运行时 |
+| Core · Intent understanding | `ossagent/intent/` | ADK 请求读取；仅展示与 approval 1 |
+| Core · Negotiation Decider | `ossagent/decider/` | 决策模型、`principles.yaml`、客户端策略与 grounding 守卫、pure A2A 策略 |
+| Core · A2A/A2A-T Client | `ossagent/runtime/` | client flow、EMS client 与 transport、`RunManager`、指标；`assembly/` 是其 SDK/配置装配辅助 |
+| Core · Webhook Receiver | `ossagent/runtime/webhook/` | 进程级回调接收端与按 run 的推送路由 |
+| Core · Task and session store | `ossagent/runtime/store/` | SQLite 任务/会话/历史持久化 |
+| Core · 演示业务资产 | `ossagent/business/` | 演示场景、区域目录、服务区域、`RunSpec` |
+| 共享协议词汇 | `protocol/` | A2A/A2A-T 消息、协商类型、目标语法 |
+| 共享基础设施 | `shared/` | 配置、trace、模型工厂、Prometheus 指标 |
+| Observability Platform | `langfuse_export/` | 仅供 tester 报告使用的 Langfuse 指标客户端 |
+| RAN Agent | 外部 | 通过 A2A/A2A-T 对接的厂商 EMS；本仓库不含其代码 |
+| 启动器 | `run_demo.py` | Web UI 的启动器 |
 
 `protocol/` 不依赖运行时；运行时不在模块导入时加载业务资产；
 `ossagent/composition.py` 是唯一的装配点。
 
-`testing/` 是随产品运行的演示代码，不是 pytest 测试：`web/tester` 提供 `/tester`，
-`web/corpus` 保存验收用例。pytest 测试与 test-only double 位于 `tests/` 和
-`tests/support/`。
+`web/` 是控制台，不是测试代码：`web/tester` 提供 `/tester`，`web/corpus` 保存验收用例。
+pytest 测试与 test-only double 位于 `tests/` 和 `tests/support/`。
 
 ## 4. 快速开始
 
@@ -160,11 +163,11 @@ webhook 地址与端口、公网 URL、token、UI 端口与每 run trace 目录�
 
 ```bash
 uv run pytest tests -q
-uv run ruff check ossagent testing web protocol shared tests run_demo.py
+uv run ruff check ossagent web protocol shared tests run_demo.py
 ```
 
 使用已激活的 pip 虚拟环境时，对应命令为 `python -m pytest tests -q` 与
-`ruff check ossagent testing web protocol shared tests run_demo.py`。
+`ruff check ossagent web protocol shared tests run_demo.py`。
 
 单元测试用 `tests/support/` 下的 test-only double 替换 ADK 模型与 SDK 结构化调用；集成与验收
 使用配置的 live 端点。样例不在 CI 中运行，本地全量套件是唯一自动化门禁。

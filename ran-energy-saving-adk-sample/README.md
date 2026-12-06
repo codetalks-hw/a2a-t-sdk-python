@@ -78,27 +78,31 @@ One run executes this chain:
 
 ## 3. Repository layout
 
-| Path | Role |
-|---|---|
-| `ossagent/composition.py` | composition root; binds business catalog and decision subsystem to the runtime |
-| `ossagent/intent/` | ADK request reading; display and approval 1 only |
-| `ossagent/decider/` | decision model, `principles.yaml`, client policy and grounding guards, pure-A2A strategy |
-| `ossagent/runtime/` | deterministic runtime: client flows, EMS client and transports, `RunManager`, SQLite store, metrics; `assembly/` holds its SDK/config wiring helpers |
-| `ossagent/business/` | demo scenarios, region catalog, served areas, `RunSpec` |
-| `web/` | Web presentation, run APIs, wire/trace APIs, `/status` |
-| `web/tester/` | `/tester` console: batches, staged verdicts, xlsx report |
-| `web/corpus/` | 100 hand-maintained YAML cases and their contract modules |
-| `protocol/` | shared A2A/A2A-T vocabulary only: messages, negotiation kinds, target grammar |
-| `shared/` | config, tracing, webhook receiver, model factory, Prometheus metrics |
-| `langfuse_export/` | metrics-only Langfuse client used by the tester report |
-| `run_demo.py` | launcher for the Web UI |
+| Key component | Path | Role |
+|---|---|---|
+| **OSS Agent Web Console** | `web/` | chat presentation, run APIs, wire/trace APIs, `/status` |
+| Console · Scripted Tester | `web/tester/` | `/tester` console: batches, staged verdicts, xlsx report |
+| Console · Acceptance corpus | `web/corpus/` | 100 hand-maintained YAML cases and their contract modules |
+| **OSS Agent Core** | `ossagent/` | composition root, intent, decider and deterministic client runtime |
+| Core · Composition root | `ossagent/composition.py` | binds the business catalog and decision subsystem to the runtime |
+| Core · Intent understanding | `ossagent/intent/` | ADK request reading; display and approval 1 only |
+| Core · Negotiation Decider | `ossagent/decider/` | decision model, `principles.yaml`, client policy and grounding guards, pure-A2A strategy |
+| Core · A2A/A2A-T Client | `ossagent/runtime/` | client flows, EMS client and transports, `RunManager`, metrics; `assembly/` holds its SDK/config wiring helpers |
+| Core · Webhook Receiver | `ossagent/runtime/webhook/` | process-level callback receiver and per-run push routing |
+| Core · Task and session store | `ossagent/runtime/store/` | SQLite task/session/history persistence |
+| Core · Demo business assets | `ossagent/business/` | demo scenarios, region catalog, served areas, `RunSpec` |
+| Shared vocabulary | `protocol/` | A2A/A2A-T messages, negotiation kinds, target grammar |
+| Shared infrastructure | `shared/` | config, tracing, model factory, Prometheus metrics |
+| Observability Platform | `langfuse_export/` | metrics-only Langfuse client used by the tester report |
+| RAN Agent | external | the vendor EMS reached over A2A/A2A-T; no code lives in this repository |
+| Launcher | `run_demo.py` | launcher for the Web UI |
 
 `protocol/` does not depend on the runtime, and the runtime does not import business assets at
 module import time; `ossagent/composition.py` is the only place that wires them.
 
-`testing/` is runtime demo code, not the pytest suite: `web/tester` serves `/tester` and
-`web/corpus` holds acceptance cases. The pytest suite and its test-only doubles live in
-`tests/` and `tests/support/`.
+`web/` is the console, not test code: `web/tester` serves `/tester` and `web/corpus` holds the
+acceptance cases. The pytest suite and its test-only doubles live in `tests/` and
+`tests/support/`.
 
 ## 4. Quick start
 
@@ -167,11 +171,11 @@ overrides the per-run `.env`. See `docs/EMS-INTEGRATION.md` §2.
 
 ```bash
 uv run pytest tests -q
-uv run ruff check ossagent testing web protocol shared tests run_demo.py
+uv run ruff check ossagent web protocol shared tests run_demo.py
 ```
 
 With an activated pip virtualenv, the same commands are `python -m pytest tests -q` and
-`ruff check ossagent testing web protocol shared tests run_demo.py`.
+`ruff check ossagent web protocol shared tests run_demo.py`.
 
 Unit tests replace ADK models and SDK structured calls with test-only doubles from
 `tests/support/`; integration and acceptance runs use the configured live endpoint. The sample
