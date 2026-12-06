@@ -657,8 +657,11 @@ async def run_client_flow(
         inbound = _find_negotiation_message(batch)
         if inbound is None:
             # Only the last phase can terminate the flow: an earlier round's proposal must not be
-            # mistaken for the end message (webhook phases end at the report artifact).
-            return finish(_final_state(batch))
+            # mistaken for the end message (webhook phases end at the report artifact). The prior
+            # phases are passed so a report a blocking reply copied from them is not read as new.
+            return finish(
+                _final_state(batch, previous_events=result.events[: len(result.events) - len(batch)])
+            )
 
         event, metadata = inbound
         context_id = context_id or _string_field(event, "context_id")
@@ -977,7 +980,12 @@ async def run_client_flow(
             # accept. That new PROPOSE is part of the accept response stream and must be decided;
             # only an accept batch without another proposal finishes the flow.
             if _find_negotiation_message(batch) is None:
-                return finish(_final_state(batch))
+                return finish(
+                    _final_state(
+                        batch,
+                        previous_events=result.events[: len(result.events) - len(batch)],
+                    )
+                )
 
 
 # ----------------------------------------------------------------------

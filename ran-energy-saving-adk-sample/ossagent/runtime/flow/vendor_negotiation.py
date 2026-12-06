@@ -4,7 +4,7 @@
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 from a2a.types import (
@@ -13,6 +13,7 @@ from a2a.types import (
 from a2a_t.core.metadata import (
     NEGOTIATION_CONTEXT_METADATA_KEY,
     NEGOTIATION_T_EXTENSION_URI,
+    TASK_T_EXTENSION_URI,
     TEMPLATE_URI_METADATA_KEY,
     NegotiationContext,
 )
@@ -691,7 +692,78 @@ def _reject_text(kind: NegotiationKind, propose_content: str, decision: Negotiat
     return "Reject. " + " ".join(f"{item}: {rationale}" for item in items)
 
 
-def _final_state(batch: list[dict[str, object]], *, message_ends_flow: bool = True) -> str:
+#: Separator of the name and text parts of one report signature.
+_REPORT_SIGNATURE_SEPARATOR: Final[str] = "\x00"
+
+
+def _artifact_report_signature(artifact: Mapping[str, object]) -> str | None:
+    """Return the signature of one report artifact, ``None`` when it is not the report."""
+    name = artifact.get("name")
+    name_text = name if isinstance(name, str) else ""
+    metadata = artifact.get("metadata")
+    is_report = "report" in name_text.lower() or (
+        isinstance(metadata, Mapping) and TASK_T_EXTENSION_URI in metadata
+    )
+    if not is_report:
+        return None
+    parts = artifact.get("parts")
+    texts = (
+        [
+            part["text"]
+            for part in parts
+            if isinstance(part, Mapping) and isinstance(part.get("text"), str)
+        ]
+        if isinstance(parts, list)
+        else []
+    )
+    return f"{name_text}{_REPORT_SIGNATURE_SEPARATOR}{' '.join(texts)}"
+
+
+def _event_report_signatures(event: Mapping[str, object]) -> set[str]:
+    """Return the signatures of the report artifacts one event carries.
+
+    A report arrives either as a standalone ``artifactUpdate`` push or embedded in a ``task``
+    document: a blocking ``message:send`` returns the Task with its artifacts, so the reply never
+    becomes an artifact event. The report text is part of the signature because a server that
+    keeps the Task ``WORKING`` rewrites the same artifact in place; an unchanged report belongs to
+    an earlier phase.
+    """
+    if event.get("kind") == "artifact":
+        name = event.get("name")
+        metadata = event.get("metadata")
+        is_report = (isinstance(name, str) and "report" in name.lower()) or (
+            isinstance(metadata, Mapping) and TASK_T_EXTENSION_URI in metadata
+        )
+        if not is_report:
+            return set()
+        text = event.get("text")
+        name_text = name if isinstance(name, str) else ""
+        body_text = text if isinstance(text, str) else ""
+        return {f"{name_text}{_REPORT_SIGNATURE_SEPARATOR}{body_text}"}
+    if event.get("kind") != "status":
+        return set()
+    task = event.get("task")
+    if not isinstance(task, Mapping):
+        return set()
+    artifacts = task.get("artifacts")
+    if not isinstance(artifacts, list):
+        return set()
+    signatures = {
+        signature
+        for artifact in artifacts
+        if isinstance(artifact, Mapping)
+        for signature in [_artifact_report_signature(artifact)]
+        if signature is not None
+    }
+    return signatures
+
+
+def _final_state(
+    batch: list[dict[str, object]],
+    *,
+    message_ends_flow: bool = True,
+    previous_events: Sequence[Mapping[str, object]] = (),
+) -> str:
     """Derive the terminal state from one send phase's events.
 
     Only the last send phase may terminate the flow: scanning every accumulated event would let a
@@ -703,12 +775,23 @@ def _final_state(batch: list[dict[str, object]], *, message_ends_flow: bool = Tr
     other plain message as an observation. A direct vendor hop answers a request with a standalone
     ROLE_AGENT message even while its Task keeps working, so that message must not end the run.
 
+    A report embedded in a ``task`` reply counts only when it differs from the report an earlier
+    phase already carried: a blocking reply returns the whole Task, including the report of the
+    phase before it, and counting that unchanged copy would end a Modify before it ran.
+
     A downstream ``COMPLETED`` is not automatically a success: the vendor EMS reports a refused
     request with ``TASK_STATE_COMPLETED`` plus an error sentence (W-PURE-3). Such an artifact-less
     completion is classified ``task_failed`` so the outer Task and the UI never claim success.
     """
+    prior_reports = {
+        signature
+        for event in previous_events
+        for signature in _event_report_signatures(event)
+    }
     report_seen = False
-    artifact_seen = any(event.get("kind") == "artifact" for event in batch)
+    artifact_seen = any(
+        event.get("kind") == "artifact" or _event_report_signatures(event) for event in batch
+    )
     for event in reversed(batch):
         if event.get("kind") == "artifact":
             report_seen = True
@@ -727,6 +810,8 @@ def _final_state(batch: list[dict[str, object]], *, message_ends_flow: bool = Tr
             return FINAL_STATE_NEGOTIATION_ENDED
         if event.get("kind") != "status":
             continue
+        if _event_report_signatures(event) - prior_reports:
+            report_seen = True
         state = event.get("state")
         if state == TaskState.Name(TaskState.TASK_STATE_COMPLETED):
             if _reports_failed_completion(event, artifact_seen=artifact_seen):
