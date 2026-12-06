@@ -160,7 +160,7 @@ does not remove any known field problem.
 |---|---|
 | A2A-T adds Task-T and Negotiation-T to standard A2A | `protocol/messages.py`, `protocol/negotiation_kind.py`, `a2a_t/core/metadata.py` (SDK) |
 | Per-run App/Runner and process-wide SessionService | `ossagent/decision/provider/adk.py`, `ossagent/decision/provider/types.py`, `ossagent/composition.py` |
-| Decision correction and fallbacks outside the agent | `ossagent/decision/provider/adk.py`, `ossagent/understanding/processor.py`, `shared/model_factory.py` |
+| Decision correction and fallbacks outside the agent | `ossagent/decision/provider/adk.py`, `ossagent/intent/processor.py`, `shared/model_factory.py` |
 | Session tables separate from business tables; recovery reads the client store | `ossagent/runtime/store/sqlite.py`, `ossagent/runtime/service/run_manager.py` |
 | Call bounds and stream closure | `ossagent/decision/provider/types.py`, `ossagent/runtime/client_flow.py` |
 | One ADK run is an invocation; Graph/Dynamic stay inside one stream | `adk-docs/docs/runtime/event-loop.md`, `adk-docs/docs/graphs/index.md`, `adk-docs/docs/graphs/dynamic.md` |

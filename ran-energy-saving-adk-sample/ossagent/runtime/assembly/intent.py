@@ -13,7 +13,7 @@ from shared.trace import (
     current_trace,
 )
 
-from ossagent.understanding.intent import (
+from ossagent.intent.intent import (
     ProcessedIntent,
 )
 

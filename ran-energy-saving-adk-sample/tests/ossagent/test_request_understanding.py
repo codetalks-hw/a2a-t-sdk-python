@@ -7,16 +7,16 @@ from typing import Any, cast
 import pytest
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
-from ossagent.understanding import BusinessIntent
-from ossagent.understanding.intent import INTENT_SOURCE_MODEL, INTENT_SOURCE_RAW, OperatorRequest, ProcessedIntent
-from ossagent.understanding.processor import (
+from ossagent.intent import BusinessIntent
+from ossagent.intent.intent import INTENT_SOURCE_MODEL, INTENT_SOURCE_RAW, OperatorRequest, ProcessedIntent
+from ossagent.intent.processor import (
     AdkIntentReader,
     DemoIntentProcessor,
     IntentExtractionError,
     _processed_intent,
     apply_region_profile_text,
 )
-from ossagent.understanding.reader import build_request_reader
+from ossagent.intent.reader import build_request_reader
 
 from tests.support.adk_fake_model import FixedResponseModel, build_fake_model
 

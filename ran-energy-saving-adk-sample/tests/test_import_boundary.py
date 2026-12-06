@@ -18,7 +18,7 @@ _PRODUCT_MODULES = (
     "ossagent.runtime.client_runtime",
     "ossagent.runtime.service",
     "ossagent.decision.provider",
-    "ossagent.understanding.processor",
+    "ossagent.intent.processor",
     "protocol.messages",
     "shared.config",
     "shared.model_factory",

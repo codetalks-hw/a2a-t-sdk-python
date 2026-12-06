@@ -45,7 +45,7 @@ async def build_ossagent_runtime(
     from ossagent.business.catalog import DemoRunCatalog
     from ossagent.decision.decision_model import build_decision_model
     from ossagent.decision.policy import ClientPolicy
-    from ossagent.understanding.processor import build_demo_intent_processor
+    from ossagent.intent.processor import build_demo_intent_processor
 
     resolved_config = replace(config, discovery=discovery)
     policy = ClientPolicy.from_config(config)

@@ -81,7 +81,7 @@ One run executes this chain:
 | Path | Role |
 |---|---|
 | `ossagent/composition.py` | composition root; binds business catalog and decision subsystem to the runtime |
-| `ossagent/understanding/` | ADK request reading; display and approval 1 only |
+| `ossagent/intent/` | ADK request reading; display and approval 1 only |
 | `ossagent/decision/` | decision model, `principles.yaml`, client policy and grounding guards, pure-A2A strategy |
 | `ossagent/runtime/` | deterministic runtime: client flows, EMS client and transports, `RunManager`, SQLite store, metrics; `assembly/` holds its SDK/config wiring helpers |
 | `ossagent/business/` | demo scenarios, region catalog, served areas, `RunSpec` |

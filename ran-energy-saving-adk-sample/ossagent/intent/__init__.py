@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from ossagent.understanding.reader import (
+from ossagent.intent.reader import (
     REQUEST_READING_INSTRUCTION,
     REQUEST_UNDERSTANDING_NAME,
     build_request_reader,
 )
-from ossagent.understanding.schema import BusinessIntent
+from ossagent.intent.schema import BusinessIntent
 
 __all__ = [
     "REQUEST_READING_INSTRUCTION",

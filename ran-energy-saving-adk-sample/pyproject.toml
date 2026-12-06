@@ -57,7 +57,7 @@ include = ["ossagent*", "protocol*", "shared*", "web*", "langfuse_export*"]
 exclude = ["tests*", "runs*", "docs*", "docs_local*"]
 
 [tool.setuptools.package-data]
-ossagent = ["decision/*.yaml", "decision/prompts/*.md", "understanding/prompts/*.md"]
+ossagent = ["decision/*.yaml", "decision/prompts/*.md", "intent/prompts/*.md"]
 web = [
     "presentation/*",
     "presentation/js/*",

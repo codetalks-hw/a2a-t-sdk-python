@@ -115,7 +115,7 @@ from ossagent.runtime.ems_client import (
 )
 from ossagent.runtime.pure_client_flow import run_pure_client_flow
 from ossagent.runtime.wire_log import HttpWireLog
-from ossagent.understanding.intent import (
+from ossagent.intent.intent import (
     IntentProcessor,
     OperatorRequest,
     ProcessedIntent,

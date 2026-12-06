@@ -24,8 +24,8 @@ from shared.config import SampleConfig
 from shared.json_text import iter_json_objects
 from shared.model_factory import build_traced_adk_model
 
-from ossagent.understanding import BusinessIntent, build_request_reader
-from ossagent.understanding.intent import (
+from ossagent.intent import BusinessIntent, build_request_reader
+from ossagent.intent.intent import (
     INTENT_SOURCE_MODEL,
     IntentProcessor,
     OperatorRequest,

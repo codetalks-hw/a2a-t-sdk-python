@@ -24,7 +24,7 @@ from ossagent.business.scenario import (
     get_scenario,
     resolve_user_request,
 )
-from ossagent.understanding.processor import apply_region_profile_text
+from ossagent.intent.processor import apply_region_profile_text
 
 #: Neutral region each scenario's example request names, per language.
 _DEFAULT_NEUTRAL_REGION: Final[dict[str, str]] = {

@@ -210,7 +210,7 @@ async def test_a_free_text_request_reaches_the_sdk_unrewritten(
 ) -> None:
     """The SDK owns the Task-T conversion of free text; the intent layer is display only."""
     import ossagent.runtime.client_runtime as client_runtime
-    from ossagent.understanding.intent import OperatorRequest, ProcessedIntent
+    from ossagent.intent.intent import OperatorRequest, ProcessedIntent
 
     class FakeIntentProcessor:
         async def process(self, request: OperatorRequest) -> ProcessedIntent:
@@ -232,7 +232,7 @@ async def test_a_free_text_request_reaches_the_sdk_unrewritten(
     monkeypatch.setattr(client_runtime, "discover_agent", fake_discover)
     monkeypatch.setattr(client_runtime, "create_client", fake_create)
     monkeypatch.setattr(
-        "ossagent.understanding.processor.build_demo_intent_processor",
+        "ossagent.intent.processor.build_demo_intent_processor",
         lambda config, run_spec=None: FakeIntentProcessor(),
     )
     captured: list[dict[str, object]] = []
@@ -263,7 +263,7 @@ async def test_a_raw_run_does_not_call_request_understanding(
 ) -> None:
     """A2A-T raw mode must not spend an ADK turn on the display-only intent layer."""
     import ossagent.runtime.client_runtime as client_runtime
-    from ossagent.understanding.intent import OperatorRequest, ProcessedIntent
+    from ossagent.intent.intent import OperatorRequest, ProcessedIntent
 
     calls = 0
 
@@ -284,7 +284,7 @@ async def test_a_raw_run_does_not_call_request_understanding(
     monkeypatch.setattr(client_runtime, "discover_agent", fake_discover)
     monkeypatch.setattr(client_runtime, "create_client", fake_create)
     monkeypatch.setattr(
-        "ossagent.understanding.processor.build_demo_intent_processor",
+        "ossagent.intent.processor.build_demo_intent_processor",
         lambda config, run_spec=None: FakeIntentProcessor(),
     )
     captured: list[dict[str, object]] = []
@@ -323,7 +323,7 @@ async def test_processed_intent_overlaps_task_t_generation(
     import inspect
 
     import ossagent.runtime.client_runtime as client_runtime
-    from ossagent.understanding.intent import OperatorRequest, ProcessedIntent
+    from ossagent.intent.intent import OperatorRequest, ProcessedIntent
 
     flow_started = asyncio.Event()
 
@@ -345,7 +345,7 @@ async def test_processed_intent_overlaps_task_t_generation(
     monkeypatch.setattr(client_runtime, "discover_agent", fake_discover)
     monkeypatch.setattr(client_runtime, "create_client", fake_create)
     monkeypatch.setattr(
-        "ossagent.understanding.processor.build_demo_intent_processor",
+        "ossagent.intent.processor.build_demo_intent_processor",
         lambda config, run_spec=None: GatedIntentProcessor(),
     )
     captured: dict[str, object] = {}
@@ -435,7 +435,7 @@ async def test_a_pure_runtime_does_not_build_the_display_only_intent_reader(
 
     monkeypatch.setattr(client_runtime, "discover_agent", fake_discover)
     monkeypatch.setattr(client_runtime, "create_client", fake_create)
-    monkeypatch.setattr("ossagent.understanding.processor.build_demo_intent_processor", fake_intent_processor)
+    monkeypatch.setattr("ossagent.intent.processor.build_demo_intent_processor", fake_intent_processor)
     runtime = await build_ossagent_runtime(
         replace(offline_config, intent_mode="processed"),
         "outage",

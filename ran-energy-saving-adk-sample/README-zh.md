@@ -76,7 +76,7 @@ flowchart LR
 | 路径 | 职责 |
 |---|---|
 | `ossagent/composition.py` | 组合根；把业务目录与决策子系统绑定到运行时 |
-| `ossagent/understanding/` | ADK 请求读取；仅展示与 approval 1 |
+| `ossagent/intent/` | ADK 请求读取；仅展示与 approval 1 |
 | `ossagent/decision/` | 决策模型、`principles.yaml`、客户端策略与 grounding 守卫、pure A2A 策略 |
 | `ossagent/runtime/` | 确定性运行时：client flow、EMS client 与 transport、`RunManager`、SQLite store、指标；`assembly/` 是其 SDK/配置装配辅助 |
 | `ossagent/business/` | 演示场景、区域目录、服务区域、`RunSpec` |
