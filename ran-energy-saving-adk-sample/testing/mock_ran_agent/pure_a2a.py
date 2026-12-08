@@ -73,6 +73,25 @@ RAT_QUESTION: Final[str] = (
     "(NR, LTE, 4G, 5G or ALL)."
 )
 
+#: Question asking for the complete site list when the request refers to unnamed sites.
+MISSING_SITE_QUESTION: Final[str] = (
+    "The site list is not fully determined due to the vague reference '{reference}'. "
+    "Please provide the complete concrete site list."
+)
+
+#: A vague reference to sites the request never names.
+_VAGUE_SITE_REFERENCE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:a\s+few\s+others?|and\s+others?|other\s+sites?|etc\.?)\b", re.IGNORECASE
+)
+
+#: A concrete site identifier (at least one underscore-separated part).
+_SITE_IDENTIFIER: Final[re.Pattern[str]] = re.compile(
+    r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b"
+)
+
+#: Business field of the site-list question.
+_SITE_LIST_FIELD: Final[str] = "siteList"
+
 #: A RAT this deployment supports. Underscores count as name characters so the site identifiers
 #: ``LTE_RF_1039`` and ``NRDT_Peru_...`` do not read as RAT values.
 _SUPPORTED_RAT: Final[re.Pattern[str]] = re.compile(
@@ -267,7 +286,7 @@ class PureTaskHandler:
         )
         return NegotiationOutcome.input_required(task)
 
-    async def _inspect(self, text: str) -> PureFinding | None:
+    async def _inspect(self, text: str, *, site_resolved: bool = False) -> PureFinding | None:
         """Return the negotiation this text needs: target first, then the served-region gate.
 
         The order matches the A2A-T precheck: a target conflict is what the client must answer,
@@ -283,6 +302,17 @@ class PureTaskHandler:
                 operation=operation,
                 field=_AGGRESSIVENESS_FIELD,
             )
+        if not site_resolved:
+            reference = _vague_site_reference(text)
+            if reference is not None:
+                # "LTE_81255_Lampsite, BTS59005G101_246_11_8 and a few others": the vendor cannot
+                # plan for sites it was never told, so it asks for the complete list first (case 32).
+                return PureFinding(
+                    kind=PURE_PHASE_INFORMATION,
+                    question=MISSING_SITE_QUESTION.format(reference=reference),
+                    operation=operation,
+                    field=_SITE_LIST_FIELD,
+                )
         finding = await self._policy.inspect(text, self._language)
         if finding is not None:
             return _with_operation(finding, operation)
@@ -346,6 +376,57 @@ class PureTaskHandler:
         )
         self._apply_input_required(
             task, state.original_text, finding, state.round, None, state.operation
+        )
+        return NegotiationOutcome.input_required(task)
+
+    async def _resume_sites(
+        self,
+        context: RequestContext,
+        task: Task,
+        state: PureNegotiationState,
+        answer: str,
+    ) -> NegotiationOutcome:
+        """Accept the complete site list, then assess the rest of the request again.
+
+        The site list was one missing field: once it is supplied, the same request may still
+        violate the feasibility rule, and the vendor asks that next before executing.
+        """
+        sites = _sites_in_text(answer)
+        if not sites:
+            if state.round >= state.max_rounds:
+                self._states.pop(task.id, None)
+                self._logger.info("pure site-list negotiation rejected: task=%s", task.id)
+                return NegotiationOutcome.rejected(
+                    _build_rejected_task(
+                        context,
+                        "The negotiation did not confirm the complete site list within "
+                        f"{state.max_rounds} rounds.",
+                    )
+                )
+            state.round += 1
+            finding = PureFinding(
+                kind=PURE_PHASE_INFORMATION,
+                question=state.question_text or MISSING_SITE_QUESTION.format(reference="others"),
+                operation=state.operation,
+                field=_SITE_LIST_FIELD,
+            )
+            self._apply_input_required(
+                task, state.original_text, finding, state.round, None, state.operation
+            )
+            return NegotiationOutcome.input_required(task)
+        merged = (
+            f"{state.original_text}\n\nComplete site list (authoritative): "
+            f"{', '.join(sites)}"
+        )
+        finding = await self._inspect(merged, site_resolved=True)
+        if finding is None:
+            self._states.pop(task.id, None)
+            self._logger.info("pure site-list negotiation resolved: task=%s", task.id)
+            return self._resolved_outcome(context, state, merged)
+        state.round += 1
+        finding = _with_operation(finding, state.operation)
+        self._apply_input_required(
+            task, merged, finding, state.round, finding.proposal, state.operation
         )
         return NegotiationOutcome.input_required(task)
 
@@ -518,6 +599,7 @@ class PureTaskHandler:
         state.kind = finding.kind
         state.round = round_number
         state.operation = operation
+        state.original_text = original_text
         state.accept_any_region = finding.accept_any_region
         state.field = finding.field
         state.question_text = finding.question
@@ -547,6 +629,8 @@ class PureTaskHandler:
         )
         if state.field == _AGGRESSIVENESS_FIELD:
             return self._resume_aggressiveness(context, task, state, answer)
+        if state.field == _SITE_LIST_FIELD:
+            return await self._resume_sites(context, task, state, answer)
         if state.kind == PURE_PHASE_REGION:
             # The client must confirm an area this deployment serves. The answer is checked
             # against the same catalog as the A2A-T precheck: a reply that names nothing, or still
@@ -648,6 +732,22 @@ def _supported_rat(text: str) -> str | None:
     """Return the supported RAT an answer names, or ``None``."""
     match = _SUPPORTED_RAT.search(text)
     return match.group(0).upper() if match is not None else None
+
+
+def _vague_site_reference(text: str) -> str | None:
+    """Return the vague site reference of a request, or ``None``."""
+    match = _VAGUE_SITE_REFERENCE.search(text)
+    return match.group(0) if match is not None else None
+
+
+def _sites_in_text(text: str) -> list[str]:
+    """Return the concrete site identifiers an answer names, in source order, deduplicated."""
+    sites: list[str] = []
+    for match in _SITE_IDENTIFIER.finditer(text):
+        name = match.group(0)
+        if name not in sites:
+            sites.append(name)
+    return sites
 
 
 def _aggressiveness_value(answer: str) -> str | None:

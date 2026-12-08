@@ -13,6 +13,7 @@ from shared.task_schema import TASK_PARAM_SCHEMA
 from testing.mock_ran_agent.ems_knowledge import (
     build_knowledge_catalog,
     check_request_facts,
+    parse_answer_facts,
     parse_request_facts,
     requests_aggressiveness,
 )
@@ -279,3 +280,19 @@ def test_an_objective_without_an_aggressiveness_value_asks_for_it() -> None:
     assert requests_aggressiveness(
         "Implement energy saving for conservative energy saving."
     ) is False
+
+
+def test_an_answer_that_quotes_the_old_windows_in_parentheses_is_read_as_the_correction() -> None:
+    """The prose answer explains the conflict, then states the corrected target."""
+    facts = parse_answer_facts(
+        "The original request's windows overlap between 10:00 and 12:00 (10Mbps from "
+        "08:00-12:00 and 5Mbps from 10:00-18:00), so on that overlap no unique rate can be "
+        "determined. Resolve it by letting the lower rate take effect when it starts: guarantee "
+        "10Mbps from 08:00 to 10:00 and 5Mbps from 10:00 to 18:00 for LTE_RF_1039 and "
+        "NRDT_Peru_102_63_21_15."
+    )
+
+    assert [(target.start, target.end, target.rate_mbps) for target in facts.targets] == [
+        ("08:00", "10:00", 10.0),
+        ("10:00", "18:00", 5.0),
+    ]

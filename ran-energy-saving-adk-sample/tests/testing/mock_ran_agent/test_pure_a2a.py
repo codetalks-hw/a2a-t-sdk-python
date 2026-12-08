@@ -23,6 +23,7 @@ from shared.models import NegotiationDecision
 from shared.run_constants import LANGUAGE_EN
 from testing.mock_ran_agent.pure_a2a import (
     MISSING_REGION_QUESTION,
+    MISSING_SITE_QUESTION,
     RAT_QUESTION,
     PureTaskHandler,
     pure_metadata,
@@ -800,4 +801,56 @@ async def test_an_extra_served_region_skips_the_confirmation_question() -> None:
     )
 
     assert resolved.resume_prompt is not None or resolved.modify_prompt is not None
+    assert handler.state_for(task.id) is None
+
+
+async def test_a_vague_site_reference_asks_for_the_list_then_checks_feasibility() -> None:
+    handler = _agent_handler()
+    settled = _settled_task()
+
+    first = await handler.handle(
+        _context(
+            "Modify the energy-saving plan for LTE_81255_Lampsite, BTS59005G101_246_11_8, "
+            "and a few others in A2ATestRegion region. There will be a power outage from "
+            "00:00 to 05:00 tomorrow. Set the throughput rate guarantee to 5Mbps during the "
+            "outage.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+
+    task = first.input_required_task
+    assert task is not None
+    assert task.status.message.parts[0].text == MISSING_SITE_QUESTION.format(
+        reference="a few others"
+    )
+    assert pure_metadata(task).get("phase") == "information"
+
+    second = await handler.handle(
+        _context(
+            "The sites are LTE_81255_Lampsite、BTS59005G101_246_11_8 and LTE_RF_1039 in "
+            "A2ATestRegion area.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+
+    feasibility = second.input_required_task
+    assert feasibility is not None
+    assert feasibility.status.message.parts[0].text == "Not feasible, please confirm"
+    assert pure_metadata(feasibility).get("phase") == "feasibility"
+
+    resolved = await handler.handle(
+        _context(
+            "LTE_81255_Lampsite、BTS59005G101_246_11_8 and LTE_RF_1039 needs 2Mbps.",
+            task=feasibility,
+            task_id=feasibility.id,
+            context_id=feasibility.context_id,
+        )
+    )
+
+    assert resolved.modify_prompt is not None
+    assert "LTE_RF_1039" in resolved.modify_prompt
     assert handler.state_for(task.id) is None

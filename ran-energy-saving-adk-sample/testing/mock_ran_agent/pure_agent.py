@@ -36,6 +36,7 @@ from testing.mock_ran_agent.ems_knowledge import (
     build_knowledge_catalog,
     check_request_facts,
     extra_served_regions_from_env,
+    parse_answer_facts,
     parse_request_facts,
     render_target,
 )
@@ -126,7 +127,7 @@ class PureAgentPolicy(PureTargetPolicy):
         self, state: PureNegotiationState, answer: str, language: str
     ) -> PureResolution:
         """Merge the operator's answer and return the next protocol step."""
-        answer_facts = parse_request_facts(answer, configured_region=self._served_region)
+        answer_facts = parse_answer_facts(answer, configured_region=self._served_region)
         if answer_facts.targets:
             # The answer is the authoritative target of this round. Keeping the original target
             # would make a feasibility concession impossible: the rejected rate would still be

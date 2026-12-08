@@ -477,6 +477,38 @@ def requests_aggressiveness(text: str) -> bool:
     return _AGGRESSIVENESS_OBJECTIVE.search(text) is not None
 
 
+#: A parenthesized aside. A client answer may quote the rejected windows there before stating
+#: the corrected target, and the quote must not be read as the answer.
+_PARENTHESIZED: Final[re.Pattern[str]] = re.compile(r"[（(][^（()）]*[)）]")
+
+
+def parse_answer_facts(text: str, *, configured_region: str = "") -> RequestFacts:
+    """Parse the facts of a client answer, preferring the target outside a quoted aside.
+
+    A prose answer explains the conflict before resolving it: "The windows overlap between
+    10:00 and 12:00 (10Mbps from 08:00-12:00 and 5Mbps from 10:00-18:00) ... guarantee 10Mbps
+    from 08:00 to 10:00 and 5Mbps from 10:00 to 18:00". Reading the quoted windows too makes the
+    answer look overlapping again and the negotiation never advances. When the plain parse
+    overlaps but dropping the parenthesized asides yields a non-overlapping target, the latter is
+    the answer.
+    """
+    facts = parse_request_facts(text, configured_region=configured_region)
+    if not _targets_overlap(facts):
+        return facts
+    stripped = _PARENTHESIZED.sub(" ", text)
+    if stripped == text:
+        return facts
+    alternative = parse_request_facts(stripped, configured_region=configured_region)
+    if alternative.targets and not _targets_overlap(alternative):
+        return alternative
+    return facts
+
+
+def _targets_overlap(facts: RequestFacts) -> bool:
+    """Return whether the facts' targets overlap."""
+    return has_overlap(_target_segments(facts.targets))
+
+
 def render_target(facts: RequestFacts) -> str | None:
     """Render the facts' targets in the canonical form the executor prompt expects."""
     if not facts.targets:
@@ -531,6 +563,7 @@ __all__ = [
     "find_region",
     "is_served_region",
     "numeric_targets",
+    "parse_answer_facts",
     "parse_prose_segments",
     "parse_request_facts",
     "render_target",
