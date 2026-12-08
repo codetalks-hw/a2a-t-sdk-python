@@ -21,7 +21,11 @@ from protocol.target_grammar import (
 )
 from shared import energy_rules
 
-from testing.mock_ran_agent.ems_knowledge import parse_prose_segments, parse_request_facts
+from testing.mock_ran_agent.ems_knowledge import (
+    FEASIBILITY_QUESTION,
+    parse_prose_segments,
+    parse_request_facts,
+)
 
 #: Negotiation phases of the pure mode.
 PURE_PHASE_INFORMATION: Final[str] = "information"
@@ -31,17 +35,26 @@ PURE_PHASE_FEASIBILITY: Final[Literal["feasibility"]] = "feasibility"
 #: A region the deployment does not serve. The target policy does not own the network inventory,
 #: so the handler opens this question itself (the A2A-T precheck does the same check).
 PURE_PHASE_REGION: Final[Literal["region"]] = "region"
+#: A RAT the deployment does not support (the request names 2G/3G). The policy does not own the
+#: network inventory either, so the handler asks for the RAT itself.
+PURE_PHASE_RAT: Final[Literal["rat"]] = "rat"
+
+#: The vendor's terse feasibility objection, shared with the model-driven knowledge layer.
+PURE_FEASIBILITY_QUESTION: Final[str] = FEASIBILITY_QUESTION
 
 
 @dataclass(frozen=True)
 class PureFinding:
     """Initial signal that a pure A2A request needs a negotiation."""
 
-    kind: Literal["information", "target", "region", "feasibility"]
+    kind: Literal["information", "target", "region", "feasibility", "rat"]
     question: str
     proposal: str | None = None
     #: Operation the request asks for (``Create`` or ``Modify``); it survives the negotiation.
     operation: str = "Create"
+    #: A missing-region question accepts whichever region the answer names; an unserved-region
+    #: question keeps asking until the client confirms an area this deployment serves.
+    accept_any_region: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,6 +66,9 @@ class PureResolution:
     question: str | None = None
     proposal: str | None = None
     reason: str | None = None
+    #: Negotiation kind of the retry question. A target negotiation that turns infeasible asks a
+    #: feasibility question, and the Task metadata must say so or the client answers the wrong one.
+    phase: str | None = None
 
 
 @dataclass
@@ -69,6 +85,11 @@ class PureNegotiationState:
     resolved_target: str | None = None
     #: Operation of the original request; a resolved Modify continues the Task in place.
     operation: str = "Create"
+    #: A missing-region question accepts whichever region the answer names.
+    accept_any_region: bool = False
+    #: The negotiation was opened by an overlapping target. The mock can reproduce the vendor's
+    #: empty-INPUT_REQUIRED quirk only for that family (see ``A2AT_SAMPLE_MOCK_PURE_EMPTY_INPUT``).
+    overlap_origin: bool = False
 
 
 class PureTargetPolicy(Protocol):
@@ -148,16 +169,9 @@ class RegexPureTargetPolicy:
             )
         hours = energy_rules.outage_duration_hours(text)
         if energy_rules.is_outage_infeasible(hours, [segment.rate_mbps for segment in segments]):
-            rate = max(segment.rate_mbps for segment in segments)
             return PureFinding(
                 kind=PURE_PHASE_FEASIBILITY,
-                question=(
-                    f"The requested outage of {hours:g}h with {rate:g}Mbps exceeds the feasibility "
-                    f"limit ({energy_rules.FEASIBILITY_OUTAGE_HOURS}h and "
-                    f"{energy_rules.FEASIBILITY_RATE_MBPS:g}Mbps). Please lower the guaranteed rate "
-                    f"to {energy_rules.FEASIBILITY_RATE_MBPS:g}Mbps or less, or shorten the outage "
-                    f"to {energy_rules.FEASIBILITY_OUTAGE_HOURS}h or less."
-                ),
+                question=PURE_FEASIBILITY_QUESTION,
                 operation=operation,
             )
         return None
@@ -179,12 +193,14 @@ class RegexPureTargetPolicy:
                 "The answer does not contain a time-segmented target in the form "
                 "{HH:MM-HH:MM,NMbps}.",
                 language,
+                phase=PURE_PHASE_INFORMATION,
             )
         if has_overlap(segments):
             return self._retry_or_reject(
                 state,
                 "The proposed time-segmented target still has overlapping segments.",
                 language,
+                phase=PURE_PHASE_TARGET,
             )
         target = format_target_segments(segments, language)
         if (
@@ -198,6 +214,7 @@ class RegexPureTargetPolicy:
                 state,
                 f"The answer differs from the server's proposal ({state.proposed_target}).",
                 language,
+                phase=PURE_PHASE_TARGET,
             )
         return PureResolution(kind="resolved", target=target)
 
@@ -231,7 +248,7 @@ class RegexPureTargetPolicy:
             reason = f"The answer still exceeds the feasibility limit ({min(rates):g}Mbps)."
         else:
             reason = "The answer states no usable rate or outage window."
-        return self._retry_or_reject(state, reason, language)
+        return self._retry_or_reject(state, reason, language, phase=PURE_PHASE_FEASIBILITY)
 
     @staticmethod
     def _rerated_target(original_text: str, rate: float) -> str:
@@ -245,7 +262,12 @@ class RegexPureTargetPolicy:
         )
 
     def _retry_or_reject(
-        self, state: PureNegotiationState, reason: str, language: str
+        self,
+        state: PureNegotiationState,
+        reason: str,
+        language: str,
+        *,
+        phase: str | None = None,
     ) -> PureResolution:
         """Return a retry while the round budget allows it, otherwise a rejection."""
         if state.round >= state.max_rounds:
@@ -257,12 +279,15 @@ class RegexPureTargetPolicy:
             kind="retry",
             question=f"{reason} Please provide the target again.",
             proposal=self.base_target(language) or None,
+            phase=phase,
         )
 
 
 __all__ = [
+    "PURE_FEASIBILITY_QUESTION",
     "PURE_PHASE_FEASIBILITY",
     "PURE_PHASE_INFORMATION",
+    "PURE_PHASE_RAT",
     "PURE_PHASE_REGION",
     "PURE_PHASE_TARGET",
     "PureFinding",

@@ -15,6 +15,7 @@ The module owns the protocol mechanics. The target policy and its grammar live i
 from __future__ import annotations
 
 import logging
+import os
 import re
 import uuid
 from collections.abc import Mapping
@@ -38,10 +39,12 @@ from testing.mock_ran_agent.ems_knowledge import (
     OPERATION_CREATE,
     OPERATION_MODIFY,
     find_region,
+    parse_request_facts,
 )
 from testing.mock_ran_agent.pre_task_negotiation import NegotiationOutcome
 from testing.mock_ran_agent.pure_target_policy import (
     PURE_PHASE_INFORMATION,
+    PURE_PHASE_RAT,
     PURE_PHASE_REGION,
     PURE_PHASE_TARGET,
     PureFinding,
@@ -55,6 +58,32 @@ EMPTY_REQUEST_TEXT: Final[str] = "The pure A2A request carries no task descripti
 
 #: Metadata namespace of the pure mode. It is sample-local and is not an A2A-T extension.
 PURE_METADATA_KEY: Final[str] = "pure"
+
+#: Question asking for the region a request forgot to name.
+MISSING_REGION_QUESTION: Final[str] = (
+    "The request does not name the region it acts on. Please provide the region."
+)
+
+#: Question asking for a supported cell RAT when the request names an unsupported one.
+RAT_QUESTION: Final[str] = (
+    "The energy saving cell RAT is not supported. Please provide the RAT to use "
+    "(NR, LTE, 4G, 5G or ALL)."
+)
+
+#: A RAT this deployment supports. Underscores count as name characters so the site identifiers
+#: ``LTE_RF_1039`` and ``NRDT_Peru_...`` do not read as RAT values.
+_SUPPORTED_RAT: Final[re.Pattern[str]] = re.compile(
+    r"(?<![0-9A-Za-z_])(?:NR|LTE|4G|5G|ALL)(?![0-9A-Za-z_])", re.IGNORECASE
+)
+#: A RAT this deployment does not support.
+_UNSUPPORTED_RAT: Final[re.Pattern[str]] = re.compile(
+    r"(?<![0-9A-Za-z_])(?:2G|3G)(?![0-9A-Za-z_])", re.IGNORECASE
+)
+
+#: Environment switch reproducing the vendor's empty-INPUT_REQUIRED quirk (yellow-zone report).
+EMPTY_INPUT_ENV_KEY: Final[str] = "A2AT_SAMPLE_MOCK_PURE_EMPTY_INPUT"
+#: Number of client answers to accept first; ``0`` emits the empty status at the resolving answer.
+EMPTY_INPUT_AFTER_ENV_KEY: Final[str] = "A2AT_SAMPLE_MOCK_PURE_EMPTY_INPUT_AFTER"
 
 #: A region mentioned with its keyword ("region A", "区域A"), which is how a plain request names
 #: one when the name is not glued to the word.
@@ -119,6 +148,8 @@ class PureTaskHandler:
         max_rounds: int = 3,
         served_region: str = "",
         logger: logging.Logger | None = None,
+        empty_input_enabled: bool | None = None,
+        empty_input_after: int | None = None,
     ) -> None:
         """Create one pure handler.
 
@@ -130,6 +161,11 @@ class PureTaskHandler:
                 naming a region outside the served catalog (and outside this region) opens an
                 information question, exactly like the A2A-T precheck.
             logger: optional logger.
+            empty_input_enabled: emit one empty ``INPUT_REQUIRED`` at the end of an
+                overlap-opened negotiation (vendor quirk); defaults to ``A2AT_SAMPLE_MOCK_PURE_EMPTY_INPUT``.
+            empty_input_after: accept this many answers before the empty status; ``0`` emits it
+                at the answer that would have resolved; defaults to
+                ``A2AT_SAMPLE_MOCK_PURE_EMPTY_INPUT_AFTER``.
         """
         self._policy = policy
         self._language = language
@@ -137,6 +173,14 @@ class PureTaskHandler:
         self._served_region = served_region.strip()
         self._logger = logger or _LOGGER
         self._states: dict[str, PureNegotiationState] = {}
+        self._empty_input_enabled = (
+            _env_flag(EMPTY_INPUT_ENV_KEY) if empty_input_enabled is None else empty_input_enabled
+        )
+        self._empty_input_after = (
+            _env_int(EMPTY_INPUT_AFTER_ENV_KEY, 0)
+            if empty_input_after is None
+            else max(0, empty_input_after)
+        )
 
     def state_for(self, task_id: str) -> PureNegotiationState | None:
         """Return the in-memory state of one negotiation (test hook)."""
@@ -214,9 +258,22 @@ class PureTaskHandler:
         finding = await self._policy.inspect(text, self._language)
         if finding is not None:
             return _with_operation(finding, operation)
+        if _unsupported_rat(text) is not None:
+            return PureFinding(
+                kind=PURE_PHASE_RAT, question=RAT_QUESTION, operation=operation
+            )
         region = self._region_finding(text)
         if region is not None:
             return _with_operation(region, operation)
+        if self._served_region and _request_region(text, self._served_region) is None:
+            # The vendor EMS requires the region: a request that names none gets an information
+            # question, and the answer (from the client's conditions) is authoritative.
+            return PureFinding(
+                kind=PURE_PHASE_REGION,
+                question=MISSING_REGION_QUESTION,
+                operation=operation,
+                accept_any_region=True,
+            )
         return None
 
     async def _operation(self, text: str) -> str:
@@ -241,17 +298,77 @@ class PureTaskHandler:
                     f"{state.max_rounds} rounds.",
                 )
             )
-        requested = (
-            named
-            or find_region(state.original_text, configured_region=self._served_region)
-            or state.original_text
-        )
-        matches = match_served_areas(requested, configured_region=self._served_region)
-        question = build_area_proposal_text(requested, matches, self._language)
+        if state.accept_any_region:
+            # The question asked for a missing region, not for a served-area confirmation.
+            question = MISSING_REGION_QUESTION
+        else:
+            requested = (
+                named
+                or find_region(state.original_text, configured_region=self._served_region)
+                or state.original_text
+            )
+            matches = match_served_areas(requested, configured_region=self._served_region)
+            question = build_area_proposal_text(requested, matches, self._language)
         state.round += 1
-        finding = PureFinding(kind=PURE_PHASE_REGION, question=question, operation=state.operation)
+        finding = PureFinding(
+            kind=PURE_PHASE_REGION,
+            question=question,
+            operation=state.operation,
+            accept_any_region=state.accept_any_region,
+        )
         self._apply_input_required(
             task, state.original_text, finding, state.round, None, state.operation
+        )
+        return NegotiationOutcome.input_required(task)
+
+    def _rat_retry_or_reject(
+        self, context: RequestContext, task: Task, state: PureNegotiationState
+    ) -> NegotiationOutcome:
+        """Ask the RAT question again, or reject once the round budget is spent."""
+        if state.round >= state.max_rounds:
+            self._states.pop(task.id, None)
+            self._logger.info("pure RAT negotiation rejected: task=%s", task.id)
+            return NegotiationOutcome.rejected(
+                _build_rejected_task(
+                    context,
+                    "The negotiation did not confirm a supported energy saving cell RAT within "
+                    f"{state.max_rounds} rounds.",
+                )
+            )
+        state.round += 1
+        finding = PureFinding(
+            kind=PURE_PHASE_RAT, question=RAT_QUESTION, operation=state.operation
+        )
+        self._apply_input_required(
+            task, state.original_text, finding, state.round, None, state.operation
+        )
+        return NegotiationOutcome.input_required(task)
+
+    def _empty_input_outcome(
+        self, context: RequestContext, task: Task, state: PureNegotiationState
+    ) -> NegotiationOutcome:
+        """Publish one INPUT_REQUIRED with no question text, keeping the Task for inspection.
+
+        The vendor's standard-A2A front end occasionally ends a negotiation this way: the Task is
+        INPUT_REQUIRED but the status message carries no question. The client must stop instead
+        of answering; the mock leaves the Task untouched so the report can inspect it.
+        """
+        del context
+        pure = {
+            "kind": "negotiation",
+            "phase": state.kind,
+            "round": state.round,
+            "maxRounds": self._max_rounds,
+            "proposal": None,
+            "question": "",
+        }
+        task.status.state = TaskState.TASK_STATE_INPUT_REQUIRED
+        task.status.message.CopyFrom(
+            build_agent_message(context_id=task.context_id, text="", metadata={PURE_METADATA_KEY: pure})
+        )
+        task.metadata[PURE_METADATA_KEY] = pure
+        self._logger.warning(
+            "pure negotiation ended with an empty INPUT_REQUIRED (vendor quirk): task=%s", task.id
         )
         return NegotiationOutcome.input_required(task)
 
@@ -327,9 +444,12 @@ class PureTaskHandler:
                 round=round_number,
                 max_rounds=self._max_rounds,
                 operation=operation,
+                overlap_origin=finding.kind == PURE_PHASE_TARGET,
             )
+        state.kind = finding.kind
         state.round = round_number
         state.operation = operation
+        state.accept_any_region = finding.accept_any_region
         state.proposed_target = (
             pure.get("proposal") if isinstance(pure.get("proposal"), str) else None
         )
@@ -357,19 +477,52 @@ class PureTaskHandler:
         if state.kind == PURE_PHASE_REGION:
             # The client must confirm an area this deployment serves. The answer is checked
             # against the same catalog as the A2A-T precheck: a reply that names nothing, or still
-            # names an unserved area, is not a resolution.
+            # names an unserved area, is not a resolution. A question that asked for a missing
+            # region accepts whichever region the answer names.
             named = find_region(answer, configured_region=self._served_region)
-            if named is not None and serves_area(named, configured_region=self._served_region):
+            if named is not None and (
+                state.accept_any_region
+                or serves_area(named, configured_region=self._served_region)
+            ):
                 self._states.pop(task.id, None)
                 self._logger.info("pure region negotiation resolved: task=%s", task.id)
                 return self._resolved_outcome(
                     context,
                     state,
-                    _region_resume_prompt(state.original_text, answer),
+                    _region_resume_prompt(
+                        state.original_text, named if state.accept_any_region else answer
+                    ),
                 )
             return self._region_retry_or_reject(context, task, state, named)
+        if state.kind == PURE_PHASE_RAT:
+            # The deployment owns the supported RAT set: only an answer that names one resolves.
+            rat = _supported_rat(answer)
+            if rat is not None:
+                self._states.pop(task.id, None)
+                self._logger.info("pure RAT negotiation resolved: task=%s", task.id)
+                return self._resolved_outcome(
+                    context,
+                    state,
+                    f"{state.original_text}\n\nThe energy saving cell RAT is {rat}.",
+                )
+            return self._rat_retry_or_reject(context, task, state)
+        if (
+            self._empty_input_enabled
+            and state.overlap_origin
+            and self._empty_input_after > 0
+            and state.round >= self._empty_input_after
+        ):
+            return self._empty_input_outcome(context, task, state)
         resolution = await self._policy.resolve(state, answer, self._language)
         if resolution.kind == "resolved" and resolution.target:
+            if (
+                self._empty_input_enabled
+                and state.overlap_origin
+                and self._empty_input_after <= 0
+            ):
+                # Match the vendor quirk: the last answer of an overlap negotiation gets one
+                # INPUT_REQUIRED with no question text instead of an executed report.
+                return self._empty_input_outcome(context, task, state)
             self._states.pop(task.id, None)
             state.resolved_target = resolution.target
             self._logger.info("pure negotiation resolved: task=%s", task.id)
@@ -381,7 +534,12 @@ class PureTaskHandler:
         if resolution.kind == "retry":
             state.round += 1
             finding = PureFinding(
-                kind="target" if state.kind == "target" else "information",
+                kind=resolution.phase
+                or (
+                    PURE_PHASE_TARGET
+                    if state.kind == PURE_PHASE_TARGET
+                    else PURE_PHASE_INFORMATION
+                ),
                 question=resolution.question or "Please provide the target again.",
                 proposal=resolution.proposal,
                 operation=state.operation,
@@ -400,6 +558,41 @@ class PureTaskHandler:
         reason = resolution.reason or "The pure A2A negotiation was rejected."
         self._logger.info("pure negotiation rejected: task=%s reason=%s", task.id, reason)
         return NegotiationOutcome.rejected(_build_rejected_task(context, reason))
+
+def _unsupported_rat(text: str) -> str | None:
+    """Return the unsupported RAT the text names, unless it also names a supported one."""
+    if _SUPPORTED_RAT.search(text):
+        return None
+    match = _UNSUPPORTED_RAT.search(text)
+    return match.group(0) if match is not None else None
+
+
+def _supported_rat(text: str) -> str | None:
+    """Return the supported RAT an answer names, or ``None``."""
+    match = _SUPPORTED_RAT.search(text)
+    return match.group(0).upper() if match is not None else None
+
+
+def _request_region(text: str, served_region: str) -> str | None:
+    """Return the region the request names, or ``None``."""
+    return parse_request_facts(text, configured_region=served_region).region
+
+
+def _env_flag(name: str) -> bool:
+    """Return whether one environment switch is on."""
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int) -> int:
+    """Return one non-negative integer environment value, or ``default``."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return default
+
 
 def _with_operation(finding: PureFinding, operation: str) -> PureFinding:
     """Return the finding carrying the request's operation."""

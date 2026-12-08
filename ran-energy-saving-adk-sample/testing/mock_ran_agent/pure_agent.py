@@ -151,7 +151,7 @@ class PureAgentPolicy(PureTargetPolicy):
                     f"{finding.detail}"
                 ),
             )
-        return PureResolution(kind="retry", question=finding.question)
+        return PureResolution(kind="retry", question=finding.question, phase=finding.kind)
 
     def _operation(self, text: str) -> str:
         """Return the operation of the original request (the answer only supplies a target)."""

@@ -21,7 +21,13 @@ from ossagent.decision.pure.policy import (
 )
 from shared.models import NegotiationDecision
 from shared.run_constants import LANGUAGE_EN
-from testing.mock_ran_agent.pure_a2a import PureTaskHandler
+from testing.mock_ran_agent.pure_a2a import (
+    MISSING_REGION_QUESTION,
+    RAT_QUESTION,
+    PureTaskHandler,
+    pure_metadata,
+)
+from testing.mock_ran_agent.pure_agent import PureAgentPolicy
 from testing.mock_ran_agent.pure_policy import build_demo_pure_policy
 from testing.mock_ran_agent.pure_target_policy import parse_target_segments
 from testing.mock_ran_agent.server_executor import _report_metadata
@@ -63,6 +69,25 @@ def _handler(served_region: str = "") -> PureTaskHandler:
         language=LANGUAGE_EN,
         max_rounds=3,
         served_region=served_region,
+    )
+
+
+def _agent_handler(
+    served_region: str = "A2ATestRegion",
+    *,
+    empty_input_enabled: bool = False,
+    empty_input_after: int = 0,
+) -> PureTaskHandler:
+    """Build a handler with the deterministic (model-free) variant of the live policy."""
+    return PureTaskHandler(
+        policy=PureAgentPolicy(
+            model=None, served_region=served_region, language=LANGUAGE_EN
+        ),
+        language=LANGUAGE_EN,
+        max_rounds=3,
+        served_region=served_region,
+        empty_input_enabled=empty_input_enabled,
+        empty_input_after=empty_input_after,
     )
 
 
@@ -516,3 +541,195 @@ def test_the_vendor_target_notation_parses_for_the_overlap_check() -> None:
     assert [(segment.start, segment.end, f"{segment.rate_mbps:g}") for segment in segments] == [
         ("08:00", "18:00", "2")
     ]
+
+
+async def test_a_request_naming_no_region_opens_the_missing_region_question() -> None:
+    """The vendor asks for the region; the answer from the client conditions is authoritative."""
+    handler = _agent_handler()
+
+    outcome = await handler.handle(
+        _context(
+            "Implement energy-saving and set the guaranteed throughput targets: "
+            "00:00-08:00→2Mbps, 08:00-24:00→10Mbps."
+        )
+    )
+
+    task = outcome.input_required_task
+    assert task is not None
+    assert task.status.message.parts[0].text == MISSING_REGION_QUESTION
+    state = handler.state_for(task.id)
+    assert state is not None
+    assert state.kind == "region"
+    assert state.accept_any_region is True
+
+    resolved = await handler.handle(
+        _context(
+            "The region is A2ATestRegion1.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+
+    assert resolved.resume_prompt is not None
+    assert "A2ATestRegion1" in resolved.resume_prompt
+    assert handler.state_for(task.id) is None
+
+
+async def test_an_unsupported_rat_asks_until_the_answer_names_a_supported_one() -> None:
+    handler = _agent_handler()
+    first = await handler.handle(
+        _context(
+            "Implement energy-saving in A2ATestRegion region for 2G. Set the guaranteed "
+            "throughput targets: 00:00-08:00→2Mbps, 08:00-24:00→10Mbps."
+        )
+    )
+    task = first.input_required_task
+    assert task is not None
+    assert task.status.message.parts[0].text == RAT_QUESTION
+    state = handler.state_for(task.id)
+    assert state is not None
+    assert state.kind == "rat"
+
+    again = await handler.handle(
+        _context("Use the default.", task=task, task_id=task.id, context_id=task.context_id)
+    )
+    retried = again.input_required_task
+    assert retried is not None
+    assert retried.status.message.parts[0].text == RAT_QUESTION
+
+    resolved = await handler.handle(
+        _context(
+            "The RAT of the energy saving cell is NR.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+    assert resolved.resume_prompt is not None
+    assert "RAT is NR" in resolved.resume_prompt
+    assert handler.state_for(task.id) is None
+
+
+async def test_the_feasibility_question_is_the_vendor_sentence() -> None:
+    handler = _agent_handler()
+    settled = _settled_task()
+
+    outcome = await handler.handle(
+        _context(
+            "Due to a power outage from 08:00 to 18:00 on Day 2, modify the guaranteed "
+            "throughput to 10 Mbps.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+
+    task = outcome.input_required_task
+    assert task is not None
+    assert task.status.message.parts[0].text == "Not feasible, please confirm"
+    assert pure_metadata(task).get("phase") == "feasibility"
+
+
+async def test_a_target_negotiation_that_turns_infeasible_tags_the_feasibility_phase() -> None:
+    """The retry question must be tagged feasibility; otherwise the client corrects a target."""
+    handler = _agent_handler()
+    settled = _settled_task()
+    first = await handler.handle(
+        _context(
+            "Because LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the A2ATestRegion zone "
+            "experienced a power outage from 08:00 to 18:00 on the second day, the guaranteed "
+            "bandwidth needs to be modified to 10 Mbit/s from 08:00 to 12:00 and 5 Mbit/s "
+            "from 10:00 to 18:00.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+    task = first.input_required_task
+    assert task is not None
+    state = handler.state_for(task.id)
+    assert state is not None
+    assert state.kind == "target"
+    assert state.overlap_origin is True
+
+    corrected = await handler.handle(
+        _context(
+            "Set the guaranteed throughput targets: 08:00-12:00→10Mbps,12:00-18:00→5Mbps.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+    retried = corrected.input_required_task
+    assert retried is not None
+    assert retried.status.message.parts[0].text == "Not feasible, please confirm"
+    assert pure_metadata(retried).get("phase") == "feasibility"
+
+
+async def test_the_empty_input_quirk_keeps_the_task_input_required() -> None:
+    handler = _agent_handler(empty_input_enabled=True)
+    settled = _settled_task()
+    first = await handler.handle(
+        _context(
+            "Because LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the A2ATestRegion zone "
+            "experienced a power outage from 08:00 to 18:00 on the second day, the guaranteed "
+            "bandwidth needs to be modified to 10 Mbit/s from 08:00 to 12:00 and 5 Mbit/s "
+            "from 10:00 to 18:00.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+    task = first.input_required_task
+    assert task is not None
+
+    answers = (
+        "Set the guaranteed throughput targets: 08:00-12:00→10Mbps,12:00-18:00→5Mbps.",
+        "Set the guaranteed throughput targets: 08:00-12:00→5Mbps,12:00-18:00→5Mbps.",
+        "Set the guaranteed throughput targets: 08:00-12:00→2Mbps,12:00-18:00→2Mbps.",
+    )
+    outcome = first
+    for answer in answers:
+        outcome = await handler.handle(
+            _context(answer, task=task, task_id=task.id, context_id=task.context_id)
+        )
+        if outcome.input_required_task is not None:
+            task = outcome.input_required_task
+
+    final = outcome.input_required_task
+    assert final is not None
+    assert final.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
+    assert final.status.message.parts[0].text == ""
+    assert handler.state_for(task.id) is not None
+
+
+async def test_the_empty_input_quirk_can_fire_after_a_configured_answer_count() -> None:
+    handler = _agent_handler(empty_input_enabled=True, empty_input_after=1)
+    settled = _settled_task()
+    first = await handler.handle(
+        _context(
+            "Because LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the A2ATestRegion zone "
+            "experienced a power outage from 08:00 to 18:00 on the second day, the guaranteed "
+            "bandwidth needs to be modified to 10 Mbit/s from 08:00 to 12:00 and 5 Mbit/s "
+            "from 10:00 to 18:00.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+    task = first.input_required_task
+    assert task is not None
+
+    outcome = await handler.handle(
+        _context(
+            "Set the guaranteed throughput targets: 08:00-12:00→10Mbps,12:00-18:00→5Mbps.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+
+    final = outcome.input_required_task
+    assert final is not None
+    assert final.status.message.parts[0].text == ""

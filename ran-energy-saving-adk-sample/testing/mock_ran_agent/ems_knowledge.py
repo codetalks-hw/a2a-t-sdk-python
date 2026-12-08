@@ -46,6 +46,11 @@ FINDING_TARGET: Final[str] = "target"
 FINDING_REGION: Final[str] = "region"
 FINDING_FEASIBILITY: Final[str] = "feasibility"
 
+#: The vendor's terse feasibility objection. The real EMS does not render the business detail on
+#: the standard-A2A front end: every infeasible round is this one sentence, and the client has to
+#: derive the concession itself ("Not feasible, please confirm" in the yellow-zone report).
+FEASIBILITY_QUESTION: Final[str] = "Not feasible, please confirm"
+
 FindingKind = Literal["information", "target", "region", "feasibility"]
 
 #: Default window when the request states neither an energy-saving range nor a target window.
@@ -344,13 +349,9 @@ def _feasibility_finding(outage_hours: float, rate_mbps: float) -> KnowledgeFind
     return KnowledgeFinding(
         kind=FINDING_FEASIBILITY,
         detail=f"an outage of {outage_hours:g}h at {rate_mbps:g}Mbps is infeasible",
-        question=(
-            f"The requested outage of {outage_hours:g}h with {rate_mbps:g}Mbps exceeds the "
-            f"feasibility limit ({energy_rules.FEASIBILITY_OUTAGE_HOURS}h and "
-            f"{energy_rules.FEASIBILITY_RATE_MBPS:g}Mbps). Please lower the guaranteed rate "
-            f"to {energy_rules.FEASIBILITY_RATE_MBPS:g}Mbps or less, or shorten the outage "
-            f"to {energy_rules.FEASIBILITY_OUTAGE_HOURS}h or less."
-        ),
+        # The vendor's standard-A2A front end does not render the business detail: every
+        # infeasible round is the same terse sentence and the client derives the concession.
+        question=FEASIBILITY_QUESTION,
     )
 
 
@@ -433,6 +434,7 @@ def build_knowledge_catalog() -> str:
 
 __all__ = [
     "DEFAULT_TARGET_PROPOSAL",
+    "FEASIBILITY_QUESTION",
     "FINDING_FEASIBILITY",
     "FINDING_INFORMATION",
     "FINDING_REGION",
