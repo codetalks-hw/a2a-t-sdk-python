@@ -28,7 +28,6 @@ from shared.trace import PHASE_NEGOTIATION, Span, current_trace, emit_span
 from shared.trace_propagation import current_run_id
 
 from testing.mock_ran_agent.ems_knowledge import (
-    DEFAULT_TARGET_PROPOSAL,
     FULL_DAY,
     OPERATION_MODIFY,
     KnowledgeFinding,
@@ -36,6 +35,7 @@ from testing.mock_ran_agent.ems_knowledge import (
     RequestFacts,
     build_knowledge_catalog,
     check_request_facts,
+    extra_served_regions_from_env,
     parse_request_facts,
     render_target,
 )
@@ -79,6 +79,7 @@ class PureAgentPolicy(PureTargetPolicy):
         served_region: str = "",
         language: str = LANGUAGE_EN,
         logger: logging.Logger | None = None,
+        extra_served_regions: tuple[str, ...] | None = None,
     ) -> None:
         """Create one policy.
 
@@ -87,11 +88,18 @@ class PureAgentPolicy(PureTargetPolicy):
             served_region: region this deployment serves.
             language: process-level language of the questions.
             logger: optional logger.
+            extra_served_regions: additional served areas of a verification run; defaults to
+                ``A2AT_SAMPLE_MOCK_PURE_SERVED_REGIONS``.
         """
         self._model = model
         self._served_region = served_region.strip()
         self._language = language
         self._logger = logger or _LOGGER
+        self._extra_served_regions = (
+            extra_served_regions_from_env()
+            if extra_served_regions is None
+            else tuple(extra_served_regions)
+        )
         # ``inspect`` and ``operation_for`` see the same text in one request; one entry keeps the
         # agent from paying for the same model turn twice.
         self._last_key: tuple[str, str] | None = None
@@ -163,7 +171,7 @@ class PureAgentPolicy(PureTargetPolicy):
             facts,
             served_region=self._served_region,
             language=language,
-            proposal=DEFAULT_TARGET_PROPOSAL,
+            extra_served_regions=self._extra_served_regions,
         )
         return findings[0] if findings else None
 

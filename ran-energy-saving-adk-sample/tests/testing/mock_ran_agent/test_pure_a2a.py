@@ -77,17 +77,22 @@ def _agent_handler(
     *,
     empty_input_enabled: bool = False,
     empty_input_after: int = 0,
+    extra_served_regions: tuple[str, ...] = (),
 ) -> PureTaskHandler:
     """Build a handler with the deterministic (model-free) variant of the live policy."""
     return PureTaskHandler(
         policy=PureAgentPolicy(
-            model=None, served_region=served_region, language=LANGUAGE_EN
+            model=None,
+            served_region=served_region,
+            language=LANGUAGE_EN,
+            extra_served_regions=extra_served_regions,
         ),
         language=LANGUAGE_EN,
         max_rounds=3,
         served_region=served_region,
         empty_input_enabled=empty_input_enabled,
         empty_input_after=empty_input_after,
+        extra_served_regions=extra_served_regions,
     )
 
 
@@ -733,3 +738,66 @@ async def test_the_empty_input_quirk_can_fire_after_a_configured_answer_count() 
     final = outcome.input_required_task
     assert final is not None
     assert final.status.message.parts[0].text == ""
+
+
+async def test_an_aggressiveness_objective_asks_for_the_value_and_resolves() -> None:
+    handler = _agent_handler()
+
+    outcome = await handler.handle(
+        _context(
+            "Implement energy saving in the A2ATestRegion region during the 19:00 to 22:00 "
+            "time window, with the objective to maximize kpi assurance."
+        )
+    )
+
+    task = outcome.input_required_task
+    assert task is not None
+    assert task.status.message.parts[0].text == (
+        "The request does not state the energy saving aggressiveness. "
+        "Please provide it (Aggressive or Conservative)."
+    )
+    assert pure_metadata(task).get("phase") == "information"
+
+    resolved = await handler.handle(
+        _context(
+            "The energy saving aggressiveness is Conservative.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+
+    assert resolved.resume_prompt is not None
+    assert "aggressiveness is Conservative" in resolved.resume_prompt
+    assert handler.state_for(task.id) is None
+
+
+async def test_an_extra_served_region_skips_the_confirmation_question() -> None:
+    """The verification run can declare a variant of the configured region as served (case 68)."""
+    handler = _agent_handler(extra_served_regions=("A2ATestRegion1",))
+    settled = _settled_task()
+    first = await handler.handle(
+        _context(
+            "A power outage will occur from 08:00 to 12:00 tomorrow, affecting "
+            "Chengdu_BTS5900_NE1654 in the A2ATestRegion1 area. The guaranteed rate targets "
+            "need to be adjusted from 08:00 to 12:00.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+    task = first.input_required_task
+    assert task is not None
+    assert pure_metadata(task).get("phase") == "information"
+
+    resolved = await handler.handle(
+        _context(
+            "Set the guaranteed throughput targets: {08:00-12:00,10Mbps}.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+
+    assert resolved.resume_prompt is not None or resolved.modify_prompt is not None
+    assert handler.state_for(task.id) is None

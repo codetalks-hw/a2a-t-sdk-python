@@ -14,6 +14,7 @@ from testing.mock_ran_agent.ems_knowledge import (
     build_knowledge_catalog,
     check_request_facts,
     parse_request_facts,
+    requests_aggressiveness,
 )
 from testing.mock_ran_agent.task_t_precheck import RanDataTaskTPrecheck
 
@@ -222,3 +223,59 @@ def test_an_unserved_region_has_the_same_kind_on_both_protocol_paths() -> None:
     assert finding is not None
     assert finding.kind is NegotiationKind.INFORMATION
     assert finding.missing_items == ("region",)
+
+
+def test_a_braced_target_wins_over_the_rationale_that_quotes_the_old_windows() -> None:
+    """An accept explains the rejected overlap and then states the corrected braced target."""
+    facts = parse_request_facts(
+        "The segments overlap because the operator's own windows overlap (10Mbps 08:00-12:00 "
+        "and 5Mbps 10:00-18:00). Use the non-overlapping target "
+        "{08:00-12:00,10Mbps},{12:00-18:00,5Mbps}."
+    )
+
+    assert [(target.start, target.end, target.rate_mbps) for target in facts.targets] == [
+        ("08:00", "12:00", 10.0),
+        ("12:00", "18:00", 5.0),
+    ]
+
+
+def test_the_overlap_question_names_no_target_the_operator_did_not_state() -> None:
+    findings = check_request_facts(
+        parse_request_facts(
+            "Create a task for Region A with target {08:00-12:00,10Mbps} and "
+            "{10:00-18:00,5Mbps}."
+        ),
+    )
+
+    assert findings[0].question == (
+        "Overlapping time periods in the rate guarantee target prevent determining a unique "
+        "target for the overlap."
+    )
+    assert findings[0].proposal is None
+
+
+def test_the_extra_served_regions_of_a_verification_run_are_accepted() -> None:
+    facts = parse_request_facts(
+        "Create a task for A2ATestRegion1 with target {00:00-06:00,2Mbps}."
+    )
+
+    assert [
+        finding.kind
+        for finding in check_request_facts(
+            facts,
+            served_region="A2ATestRegion",
+            extra_served_regions=("A2ATestRegion1",),
+        )
+    ] == []
+
+
+def test_an_objective_without_an_aggressiveness_value_asks_for_it() -> None:
+    text = (
+        "Implement energy saving in the A2ATestRegion region during the 19:00 to 22:00 time "
+        "window, with the objective to maximize kpi assurance."
+    )
+
+    assert requests_aggressiveness(text) is True
+    assert requests_aggressiveness(
+        "Implement energy saving for conservative energy saving."
+    ) is False

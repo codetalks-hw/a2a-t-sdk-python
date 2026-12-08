@@ -31,15 +31,18 @@ from ossagent.business.served_areas import (
     detect_language,
     match_served_areas,
     normalize_area,
-    serves_area,
 )
 from protocol.messages import build_agent_message, metadata_to_dict
 
 from testing.mock_ran_agent.ems_knowledge import (
+    AGGRESSIVENESS_QUESTION,
     OPERATION_CREATE,
     OPERATION_MODIFY,
+    extra_served_regions_from_env,
     find_region,
+    is_served_region,
     parse_request_facts,
+    requests_aggressiveness,
 )
 from testing.mock_ran_agent.pre_task_negotiation import NegotiationOutcome
 from testing.mock_ran_agent.pure_target_policy import (
@@ -79,6 +82,14 @@ _SUPPORTED_RAT: Final[re.Pattern[str]] = re.compile(
 _UNSUPPORTED_RAT: Final[re.Pattern[str]] = re.compile(
     r"(?<![0-9A-Za-z_])(?:2G|3G)(?![0-9A-Za-z_])", re.IGNORECASE
 )
+
+#: An aggressiveness value in the client's answer.
+_AGGRESSIVENESS_VALUE: Final[re.Pattern[str]] = re.compile(
+    r"\b(aggressive|conservative)\b", re.IGNORECASE
+)
+
+#: Business field of the aggressiveness question.
+_AGGRESSIVENESS_FIELD: Final[str] = "aggressiveness"
 
 #: Environment switch reproducing the vendor's empty-INPUT_REQUIRED quirk (yellow-zone report).
 EMPTY_INPUT_ENV_KEY: Final[str] = "A2AT_SAMPLE_MOCK_PURE_EMPTY_INPUT"
@@ -150,6 +161,7 @@ class PureTaskHandler:
         logger: logging.Logger | None = None,
         empty_input_enabled: bool | None = None,
         empty_input_after: int | None = None,
+        extra_served_regions: tuple[str, ...] | None = None,
     ) -> None:
         """Create one pure handler.
 
@@ -166,11 +178,18 @@ class PureTaskHandler:
             empty_input_after: accept this many answers before the empty status; ``0`` emits it
                 at the answer that would have resolved; defaults to
                 ``A2AT_SAMPLE_MOCK_PURE_EMPTY_INPUT_AFTER``.
+            extra_served_regions: additional served areas of a verification run; defaults to
+                ``A2AT_SAMPLE_MOCK_PURE_SERVED_REGIONS``.
         """
         self._policy = policy
         self._language = language
         self._max_rounds = max_rounds
         self._served_region = served_region.strip()
+        self._extra_served_regions = (
+            extra_served_regions_from_env()
+            if extra_served_regions is None
+            else tuple(extra_served_regions)
+        )
         self._logger = logger or _LOGGER
         self._states: dict[str, PureNegotiationState] = {}
         self._empty_input_enabled = (
@@ -255,6 +274,15 @@ class PureTaskHandler:
         and only a request whose target is fine is judged on its region.
         """
         operation = await self._operation(text)
+        if requests_aggressiveness(text):
+            # The vendor asks which aggressiveness the objective means before it asks for any
+            # other field (case 10: "maximize KPI assurance" -> Conservative on the client).
+            return PureFinding(
+                kind=PURE_PHASE_INFORMATION,
+                question=AGGRESSIVENESS_QUESTION,
+                operation=operation,
+                field=_AGGRESSIVENESS_FIELD,
+            )
         finding = await self._policy.inspect(text, self._language)
         if finding is not None:
             return _with_operation(finding, operation)
@@ -315,6 +343,45 @@ class PureTaskHandler:
             question=question,
             operation=state.operation,
             accept_any_region=state.accept_any_region,
+        )
+        self._apply_input_required(
+            task, state.original_text, finding, state.round, None, state.operation
+        )
+        return NegotiationOutcome.input_required(task)
+
+    def _resume_aggressiveness(
+        self,
+        context: RequestContext,
+        task: Task,
+        state: PureNegotiationState,
+        answer: str,
+    ) -> NegotiationOutcome:
+        """Accept an aggressiveness answer and repeat the same question while none is stated."""
+        value = _aggressiveness_value(answer)
+        if value is not None:
+            self._states.pop(task.id, None)
+            self._logger.info("pure aggressiveness negotiation resolved: task=%s", task.id)
+            return self._resolved_outcome(
+                context,
+                state,
+                f"{state.original_text}\n\nThe energy saving aggressiveness is {value}.",
+            )
+        if state.round >= state.max_rounds:
+            self._states.pop(task.id, None)
+            self._logger.info("pure aggressiveness negotiation rejected: task=%s", task.id)
+            return NegotiationOutcome.rejected(
+                _build_rejected_task(
+                    context,
+                    "The negotiation did not confirm the energy saving aggressiveness within "
+                    f"{state.max_rounds} rounds.",
+                )
+            )
+        state.round += 1
+        finding = PureFinding(
+            kind=PURE_PHASE_INFORMATION,
+            question=state.question_text or AGGRESSIVENESS_QUESTION,
+            operation=state.operation,
+            field=_AGGRESSIVENESS_FIELD,
         )
         self._apply_input_required(
             task, state.original_text, finding, state.round, None, state.operation
@@ -382,7 +449,9 @@ class PureTaskHandler:
 
     def _region_finding(self, text: str) -> PureFinding | None:
         """Return an information question when the text names a region this deployment lacks."""
-        requested = _unserved_region(text, self._served_region)
+        requested = _unserved_region(
+            text, self._served_region, self._extra_served_regions
+        )
         if requested is None:
             return None
         matches = match_served_areas(requested, configured_region=self._served_region)
@@ -450,6 +519,8 @@ class PureTaskHandler:
         state.round = round_number
         state.operation = operation
         state.accept_any_region = finding.accept_any_region
+        state.field = finding.field
+        state.question_text = finding.question
         state.proposed_target = (
             pure.get("proposal") if isinstance(pure.get("proposal"), str) else None
         )
@@ -474,6 +545,8 @@ class PureTaskHandler:
             max_rounds=state.max_rounds,
             phase=state.kind,
         )
+        if state.field == _AGGRESSIVENESS_FIELD:
+            return self._resume_aggressiveness(context, task, state, answer)
         if state.kind == PURE_PHASE_REGION:
             # The client must confirm an area this deployment serves. The answer is checked
             # against the same catalog as the A2A-T precheck: a reply that names nothing, or still
@@ -482,7 +555,11 @@ class PureTaskHandler:
             named = find_region(answer, configured_region=self._served_region)
             if named is not None and (
                 state.accept_any_region
-                or serves_area(named, configured_region=self._served_region)
+                or is_served_region(
+                    named,
+                    served_region=self._served_region,
+                    extra_regions=self._extra_served_regions,
+                )
             ):
                 self._states.pop(task.id, None)
                 self._logger.info("pure region negotiation resolved: task=%s", task.id)
@@ -573,6 +650,12 @@ def _supported_rat(text: str) -> str | None:
     return match.group(0).upper() if match is not None else None
 
 
+def _aggressiveness_value(answer: str) -> str | None:
+    """Return the aggressiveness an answer states, or ``None``."""
+    match = _AGGRESSIVENESS_VALUE.search(answer)
+    return match.group(1).capitalize() if match is not None else None
+
+
 def _request_region(text: str, served_region: str) -> str | None:
     """Return the region the request names, or ``None``."""
     return parse_request_facts(text, configured_region=served_region).region
@@ -610,7 +693,11 @@ def pure_metadata(task: Task) -> dict[str, object]:
     return {}
 
 
-def _unserved_region(text: str, served_region: str) -> str | None:
+def _unserved_region(
+    text: str,
+    served_region: str,
+    extra_served_regions: tuple[str, ...] = (),
+) -> str | None:
     """Return the region ``text`` names that this deployment does not serve, if any.
 
     A plain request names its region either with the keyword ("region A", "区域A") or as one word
@@ -629,7 +716,11 @@ def _unserved_region(text: str, served_region: str) -> str | None:
     for name in reversed(candidates):
         if not normalize_area(name):
             continue
-        if serves_area(name, configured_region=configured):
+        if is_served_region(
+            name,
+            served_region=configured,
+            extra_regions=extra_served_regions,
+        ):
             continue
         return name
     return None

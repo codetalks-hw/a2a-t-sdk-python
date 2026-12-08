@@ -21,14 +21,16 @@ side.
 
 from __future__ import annotations
 
+import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
 from ossagent.business.served_areas import (
     build_area_proposal_text,
     match_served_areas,
+    normalize_area,
     serves_area,
 )
 from protocol.target_grammar import TargetSegment, find_segments, find_windows, has_overlap
@@ -50,6 +52,25 @@ FINDING_FEASIBILITY: Final[str] = "feasibility"
 #: the standard-A2A front end: every infeasible round is this one sentence, and the client has to
 #: derive the concession itself ("Not feasible, please confirm" in the yellow-zone report).
 FEASIBILITY_QUESTION: Final[str] = "Not feasible, please confirm"
+
+#: The vendor's overlap objection. It names no alternative on purpose: any target the vendor
+#: invents would be a value the operator never stated, and the client is right to refuse it.
+TARGET_CONFLICT_QUESTION: Final[str] = (
+    "Overlapping time periods in the rate guarantee target prevent determining a unique target "
+    "for the overlap."
+)
+
+#: Question asking for the energy saving aggressiveness when the request states an objective but
+#: no explicit value (the corpus maps "maximize KPI assurance" to Conservative on the client).
+AGGRESSIVENESS_QUESTION: Final[str] = (
+    "The request does not state the energy saving aggressiveness. "
+    "Please provide it (Aggressive or Conservative)."
+)
+
+#: Extra regions this mock serves, on top of ``A2AT_SAMPLE_EMS_REGION`` (comma separated).
+#: The yellow-zone harness treats A2ATestRegion1 as a served area; the single-region default does
+#: not, so a verification run can say so without changing the deployment contract.
+EXTRA_SERVED_ENV_KEY: Final[str] = "A2AT_SAMPLE_MOCK_PURE_SERVED_REGIONS"
 
 FindingKind = Literal["information", "target", "region", "feasibility"]
 
@@ -109,6 +130,19 @@ _MODIFY_VERB: Final[re.Pattern[str]] = re.compile(
     r"chang(?:e|ed|es|ing)|revis(?:e|ed|es|ing)|edit(?:ed|ing|s)?)\b",
     re.IGNORECASE,
 )
+
+#: An explicit aggressiveness value, which answers the aggressiveness question.
+_EXPLICIT_AGGRESSIVENESS: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:aggressive|conservative)\b", re.IGNORECASE
+)
+
+#: An energy-saving objective that states no aggressiveness value ("maximize KPI assurance").
+_AGGRESSIVENESS_OBJECTIVE: Final[re.Pattern[str]] = re.compile(
+    r"\bmaximi[sz]e\s+"
+    r"(?:kpi|key\s+performance(?:\s+indicator)?|user\s+experience|ux)\s+assurance\b",
+    re.IGNORECASE,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class KnowledgeTarget:
@@ -220,22 +254,20 @@ def numeric_targets(text: str) -> tuple[KnowledgeTarget, ...]:
     unbraced form attaches the *next* rate to the preceding window and invents an overlapping
     target. When the prose parser finds a rate-first segment, keep only braced canonical segments
     from ``find_segments`` and take the rest from the prose parser.
+
+    A braced canonical target is the authoritative answer: an accept may quote the rejected
+    windows in its rationale ("10Mbps 08:00-12:00 and 5Mbps 10:00-18:00 overlap") before giving
+    the corrected target, and merging the prose would resurrect the overlap the client just
+    resolved.
     """
-    prose = parse_prose_segments(text)
     segments = find_segments(text)
+    braced = [segment for segment in segments if segment.raw.strip().startswith("{")]
+    if braced:
+        return _dedupe_targets(_knowledge_targets(braced))
+    prose = parse_prose_segments(text)
     if prose:
-        segments = [
-            segment for segment in segments if segment.raw.strip().startswith("{")
-        ] + list(prose)
-    targets: list[KnowledgeTarget] = [
-        KnowledgeTarget(
-            start=segment.start,
-            end=segment.end,
-            text=segment.canonical(),
-            rate_mbps=segment.rate_mbps,
-        )
-        for segment in segments
-    ]
+        return _dedupe_targets(_knowledge_targets(prose))
+    targets: list[KnowledgeTarget] = list(_knowledge_targets(segments))
     if targets:
         return _dedupe_targets(targets)
     # A single stated rate with no window inherits the request's energy-saving range (or the full
@@ -251,6 +283,19 @@ def numeric_targets(text: str) -> tuple[KnowledgeTarget, ...]:
             )
         )
     return _dedupe_targets(targets)
+
+
+def _knowledge_targets(segments: Iterable[TargetSegment]) -> list[KnowledgeTarget]:
+    """Adapt grammar segments to the knowledge-layer target form."""
+    return [
+        KnowledgeTarget(
+            start=segment.start,
+            end=segment.end,
+            text=segment.canonical(),
+            rate_mbps=segment.rate_mbps,
+        )
+        for segment in segments
+    ]
 
 
 def _dedupe_targets(targets: Iterable[KnowledgeTarget]) -> tuple[KnowledgeTarget, ...]:
@@ -332,16 +377,12 @@ def _information_finding() -> KnowledgeFinding:
     )
 
 
-def _target_finding(proposal: str | None) -> KnowledgeFinding:
-    proposal_text = f" I propose: {proposal}." if proposal else ""
+def _target_finding() -> KnowledgeFinding:
     return KnowledgeFinding(
         kind=FINDING_TARGET,
         detail="the request's target segments overlap",
-        question=(
-            "The time-segmented guaranteed throughput target has overlapping segments."
-            f"{proposal_text} Do you accept, or propose a non-overlapping target?"
-        ),
-        proposal=proposal,
+        # No proposal: the vendor cannot invent a target the operator never stated.
+        question=TARGET_CONFLICT_QUESTION,
     )
 
 
@@ -369,7 +410,7 @@ def check_request_facts(
     *,
     served_region: str = "",
     language: str = "en-US",
-    proposal: str | None = None,
+    extra_served_regions: Sequence[str] = (),
 ) -> list[KnowledgeFinding]:
     """Return the negotiations this request needs, in protocol-neutral form.
 
@@ -380,7 +421,7 @@ def check_request_facts(
         facts: extracted request facts.
         served_region: region the deployment serves.
         language: language of the generated question.
-        proposal: baseline target offered for a target conflict.
+        extra_served_regions: additional served areas of a verification run.
 
     Returns:
         The findings; an empty list means the request can create or modify the Task.
@@ -389,14 +430,51 @@ def check_request_facts(
         return [_information_finding()]
     segments = _target_segments(facts.targets)
     if has_overlap(segments):
-        return [_target_finding(proposal)]
+        return [_target_finding()]
     rates = [target.rate_mbps for target in facts.targets]
     if energy_rules.is_outage_infeasible(facts.outage_hours, rates):
         strongest = max(rate for rate in rates if rate is not None)
         return [_feasibility_finding(facts.outage_hours or 0.0, strongest)]
-    if facts.region and not serves_area(facts.region, configured_region=served_region):
+    if facts.region and not is_served_region(
+        facts.region,
+        served_region=served_region,
+        extra_regions=extra_served_regions,
+    ):
         return [_region_finding(facts.region, language, served_region)]
     return []
+
+
+def extra_served_regions_from_env() -> tuple[str, ...]:
+    """Return the extra served regions configured for this mock process."""
+    raw = os.environ.get(EXTRA_SERVED_ENV_KEY, "")
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
+
+
+def is_served_region(
+    value: str,
+    *,
+    served_region: str,
+    extra_regions: Sequence[str] = (),
+) -> bool:
+    """Return whether one region is served, including the verification-run extras."""
+    if serves_area(value, configured_region=served_region):
+        return True
+    target = normalize_area(value)
+    return bool(target) and any(
+        normalize_area(extra) == target for extra in extra_regions if extra.strip()
+    )
+
+
+def requests_aggressiveness(text: str) -> bool:
+    """Return whether the request states an objective but no explicit aggressiveness value.
+
+    The corpus maps "maximize KPI assurance" to Conservative on the client; the vendor EMS asked
+    which aggressiveness to use instead of asking for a rate (case 10). The explicit words
+    "aggressive"/"conservative" satisfy the question without another round.
+    """
+    if _EXPLICIT_AGGRESSIVENESS.search(text):
+        return False
+    return _AGGRESSIVENESS_OBJECTIVE.search(text) is not None
 
 
 def render_target(facts: RequestFacts) -> str | None:
@@ -433,7 +511,9 @@ def build_knowledge_catalog() -> str:
 
 
 __all__ = [
+    "AGGRESSIVENESS_QUESTION",
     "DEFAULT_TARGET_PROPOSAL",
+    "EXTRA_SERVED_ENV_KEY",
     "FEASIBILITY_QUESTION",
     "FINDING_FEASIBILITY",
     "FINDING_INFORMATION",
@@ -441,14 +521,18 @@ __all__ = [
     "FINDING_TARGET",
     "OPERATION_CREATE",
     "OPERATION_MODIFY",
+    "TARGET_CONFLICT_QUESTION",
     "KnowledgeFinding",
     "KnowledgeTarget",
     "RequestFacts",
     "build_knowledge_catalog",
     "check_request_facts",
+    "extra_served_regions_from_env",
     "find_region",
+    "is_served_region",
     "numeric_targets",
     "parse_prose_segments",
     "parse_request_facts",
     "render_target",
+    "requests_aggressiveness",
 ]

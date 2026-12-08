@@ -55,6 +55,9 @@ class PureFinding:
     #: A missing-region question accepts whichever region the answer names; an unserved-region
     #: question keeps asking until the client confirms an area this deployment serves.
     accept_any_region: bool = False
+    #: Business field an information question asks for when its kind alone is not enough
+    #: (``aggressiveness``); the answer is judged by that field, not by the target grammar.
+    field: str = ""
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,10 @@ class PureNegotiationState:
     #: The negotiation was opened by an overlapping target. The mock can reproduce the vendor's
     #: empty-INPUT_REQUIRED quirk only for that family (see ``A2AT_SAMPLE_MOCK_PURE_EMPTY_INPUT``).
     overlap_origin: bool = False
+    #: Business field of the current question (``aggressiveness``), and its exact wording so an
+    #: unanswered repeat is identical instead of a new invented question.
+    field: str = ""
+    question_text: str = ""
 
 
 class PureTargetPolicy(Protocol):
