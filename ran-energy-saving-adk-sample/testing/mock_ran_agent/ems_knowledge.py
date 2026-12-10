@@ -118,6 +118,12 @@ _REGION_TITLE: Final[re.Pattern[str]] = re.compile(
     r"\bRegion\s+[A-Za-z0-9][A-Za-z0-9_-]*\b", re.IGNORECASE
 )
 
+#: A compact catalogue name (``RegionA``, ``Region-Z``). Case-sensitive so the prose word
+#: "Regional" and the plural "Regions" are not read as names.
+_REGION_COMPACT: Final[re.Pattern[str]] = re.compile(
+    r"\bRegion[A-Z0-9_-][A-Za-z0-9_-]*\b"
+)
+
 #: Words that follow "region" in prose but are not the region's name.
 _REGION_STOPWORDS: Final[frozenset[str]] = frozenset(
     {"a", "an", "and", "for", "in", "is", "of", "that", "the", "this", "to", "with"}
@@ -337,12 +343,16 @@ def find_regions(text: str, *, configured_region: str = "") -> tuple[str, ...]:
         if _looks_like_region_name(match.group(0)):
             found.append((match.start(), match.group(0).strip()))
     for match in _REGION_TITLE.finditer(text):
-        # ``Region A`` / ``RegionB``; "region for" is prose, not a name. "A" is a valid area
-        # label here even though it is also a generic word.
+        # ``Region A``; "region for" is prose, not a name. "A" is a valid area label here even
+        # though it is also a generic word.
         tail = match.group(0).split()[-1]
         if not _looks_like_region_name(tail):
             continue
         found.append((match.start(), match.group(0).strip()))
+    found.extend(
+        (match.start(), match.group(0).strip())
+        for match in _REGION_COMPACT.finditer(text)
+    )
     configured = configured_region.strip()
     if configured:
         pattern = re.compile(

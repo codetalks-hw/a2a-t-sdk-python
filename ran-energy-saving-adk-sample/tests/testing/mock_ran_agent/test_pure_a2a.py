@@ -890,3 +890,34 @@ async def test_a_multi_region_request_asks_for_one_region_and_accepts_the_answer
     assert resolved.resume_prompt is not None
     assert "A2ATestRegion1" in resolved.resume_prompt
     assert handler.state_for(task.id) is None
+
+
+async def test_compact_catalogue_region_names_count_as_several_regions() -> None:
+    """``RegionA``/``RegionB`` are catalogue names, not ignored aliases (case 92)."""
+    handler = _agent_handler()
+
+    outcome = await handler.handle(
+        _context(
+            "Enable energy saving in A2ATestRegion, RegionA, and RegionB. The guaranteed "
+            "rates in each time segment are as follows: 00:00-07:00: 2 Mbit/s; 07:00-18:00: "
+            "10 Mbit/s; 18:00-24:00: 2 Mbit/s."
+        )
+    )
+
+    task = outcome.input_required_task
+    assert task is not None
+    assert task.status.message.parts[0].text == MULTI_REGION_QUESTION.format(
+        regions="A2ATestRegion,RegionA,RegionB"
+    )
+
+    resolved = await handler.handle(
+        _context(
+            "The region is A2ATestRegion.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+
+    assert resolved.resume_prompt is not None
+    assert handler.state_for(task.id) is None
