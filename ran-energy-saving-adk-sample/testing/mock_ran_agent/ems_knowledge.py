@@ -313,24 +313,65 @@ def find_region(text: str, *, configured_region: str = "") -> str | None:
     form (``A2ATestRegion`` appears as one word), and the last mention wins because it is the
     region the caller means to act on.
     """
-    candidates: list[str] = []
+    regions = find_regions(text, configured_region=configured_region)
+    return regions[-1] if regions else None
+
+
+def find_regions(text: str, *, configured_region: str = "") -> tuple[str, ...]:
+    """Return every distinct region the text names, in the order they appear.
+
+    A multi-region request names several identifiers ("A2ATestRegion, A2ATestRegion2, and
+    RegionB"); the vendor asks the client to choose one instead of silently picking a region the
+    operator did not choose.
+    """
+    found: list[tuple[int, str]] = []
     for match in _REGION_MENTION.finditer(text):
         name = match.group(1).strip()
-        if name.casefold() not in _REGION_STOPWORDS:
-            candidates.append(match.group(0).strip())
-    candidates.extend(match.group(0).strip() for match in _REGION_CAMEL.finditer(text))
-    candidates.extend(match.group(0).strip() for match in _REGION_TITLE.finditer(text))
+        single_letter = len(name) == 1 and name.isalpha()
+        if not single_letter and name.casefold() in _REGION_STOPWORDS:
+            continue
+        if not _looks_like_region_name(name):
+            continue
+        found.append((match.start(), match.group(0).strip()))
+    for match in _REGION_CAMEL.finditer(text):
+        if _looks_like_region_name(match.group(0)):
+            found.append((match.start(), match.group(0).strip()))
+    for match in _REGION_TITLE.finditer(text):
+        # ``Region A`` / ``RegionB``; "region for" is prose, not a name. "A" is a valid area
+        # label here even though it is also a generic word.
+        tail = match.group(0).split()[-1]
+        if not _looks_like_region_name(tail):
+            continue
+        found.append((match.start(), match.group(0).strip()))
     configured = configured_region.strip()
     if configured:
         pattern = re.compile(
             rf"(?<![A-Za-z0-9_-]){re.escape(configured)}[A-Za-z0-9_-]*",
             re.IGNORECASE,
         )
-        candidates.extend(match.group(0) for match in pattern.finditer(text))
-    for name in reversed(candidates):
-        if name.strip():
-            return name.strip()
-    return None
+        found.extend((match.start(), match.group(0)) for match in pattern.finditer(text))
+    regions: list[str] = []
+    seen: set[str] = set()
+    for _, name in sorted(found, key=lambda item: item[0]):
+        key = normalize_area(name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        regions.append(name)
+    return tuple(regions)
+
+
+def _looks_like_region_name(name: str) -> bool:
+    """Return whether one token reads as a region identifier rather than a prose word.
+
+    Region identifiers are capitalized, numbered or hyphenated/underscored (``A2ATestRegion``,
+    ``Region A``, ``Region-Z``). A lowercase English word that merely follows "region"/"zone"
+    ("zone experienced a power outage") is prose.
+    """
+    return (len(name) == 1 and name.isalpha()) or any(
+        character.isupper() or character.isdigit() or character in "_-"
+        for character in name
+    )
 
 
 def parse_request_facts(text: str, *, configured_region: str = "") -> RequestFacts:
@@ -561,6 +602,7 @@ __all__ = [
     "check_request_facts",
     "extra_served_regions_from_env",
     "find_region",
+    "find_regions",
     "is_served_region",
     "numeric_targets",
     "parse_answer_facts",

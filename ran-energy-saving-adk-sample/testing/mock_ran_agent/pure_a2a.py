@@ -40,6 +40,7 @@ from testing.mock_ran_agent.ems_knowledge import (
     OPERATION_MODIFY,
     extra_served_regions_from_env,
     find_region,
+    find_regions,
     is_served_region,
     parse_request_facts,
     requests_aggressiveness,
@@ -65,6 +66,11 @@ PURE_METADATA_KEY: Final[str] = "pure"
 #: Question asking for the region a request forgot to name.
 MISSING_REGION_QUESTION: Final[str] = (
     "The request does not name the region it acts on. Please provide the region."
+)
+
+#: Question asking the client to choose one region when the request names several.
+MULTI_REGION_QUESTION: Final[str] = (
+    "Multiple regions '{regions}' are not supported. Please provide a single energy saving region."
 )
 
 #: Question asking for a supported cell RAT when the request names an unsupported one.
@@ -313,6 +319,17 @@ class PureTaskHandler:
                     operation=operation,
                     field=_SITE_LIST_FIELD,
                 )
+        regions = find_regions(text, configured_region=self._served_region)
+        if len(regions) > 1:
+            # The vendor does not choose among regions the operator listed: it asks for one.
+            # Checked before the policy findings, which would otherwise report the last region
+            # as an unserved area instead of the multi-region conflict.
+            return PureFinding(
+                kind=PURE_PHASE_REGION,
+                question=MULTI_REGION_QUESTION.format(regions=",".join(regions)),
+                operation=operation,
+                accept_any_region=True,
+            )
         finding = await self._policy.inspect(text, self._language)
         if finding is not None:
             return _with_operation(finding, operation)
@@ -357,8 +374,9 @@ class PureTaskHandler:
                 )
             )
         if state.accept_any_region:
-            # The question asked for a missing region, not for a served-area confirmation.
-            question = MISSING_REGION_QUESTION
+            # The question asked for a missing region (or for one of several), not for a
+            # served-area confirmation; repeat the same wording.
+            question = state.question_text or MISSING_REGION_QUESTION
         else:
             requested = (
                 named

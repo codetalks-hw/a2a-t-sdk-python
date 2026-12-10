@@ -24,6 +24,7 @@ from shared.run_constants import LANGUAGE_EN
 from testing.mock_ran_agent.pure_a2a import (
     MISSING_REGION_QUESTION,
     MISSING_SITE_QUESTION,
+    MULTI_REGION_QUESTION,
     RAT_QUESTION,
     PureTaskHandler,
     pure_metadata,
@@ -237,12 +238,12 @@ async def test_the_configured_region_is_served_on_the_pure_hop() -> None:
 
 
 async def test_a_variant_of_the_configured_region_is_not_served() -> None:
-    """A multi-region request names A2ATestRegion3; that is a different region."""
+    """A variant of the configured region is a different region, not an alias."""
     handler = _handler(served_region="A2ATestRegion")
 
     outcome = await handler.handle(
         _context(
-            "Enable energy saving in A2ATestRegion, A2ATestRegion2, and A2ATestRegion3. "
+            "Enable energy saving in A2ATestRegion3. "
             "The guaranteed rate is {00:00-07:00,2Mbps}."
         )
     )
@@ -853,4 +854,39 @@ async def test_a_vague_site_reference_asks_for_the_list_then_checks_feasibility(
 
     assert resolved.modify_prompt is not None
     assert "LTE_RF_1039" in resolved.modify_prompt
+    assert handler.state_for(task.id) is None
+
+
+async def test_a_multi_region_request_asks_for_one_region_and_accepts_the_answer() -> None:
+    handler = _agent_handler()
+
+    outcome = await handler.handle(
+        _context(
+            "Enable energy saving in A2ATestRegion, A2ATestRegion2, and A2ATestRegion3. The "
+            "guaranteed rates in each time segment are as follows: 00:00-07:00: 2 Mbit/s; "
+            "07:00-18:00: 10 Mbit/s; 18:00-24:00: 2 Mbit/s."
+        )
+    )
+
+    task = outcome.input_required_task
+    assert task is not None
+    assert task.status.message.parts[0].text == MULTI_REGION_QUESTION.format(
+        regions="A2ATestRegion,A2ATestRegion2,A2ATestRegion3"
+    )
+    state = handler.state_for(task.id)
+    assert state is not None
+    assert state.kind == "region"
+    assert state.accept_any_region is True
+
+    resolved = await handler.handle(
+        _context(
+            "The region is A2ATestRegion1.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+
+    assert resolved.resume_prompt is not None
+    assert "A2ATestRegion1" in resolved.resume_prompt
     assert handler.state_for(task.id) is None
