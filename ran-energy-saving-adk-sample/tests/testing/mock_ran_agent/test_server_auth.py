@@ -171,3 +171,29 @@ def test_the_agent_card_switch_reads_the_environment(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setenv(SERVE_AGENT_CARD_ENV_KEY, "1")
     assert _serve_agent_card_from_env() is True
+
+
+async def test_the_blocking_send_wrapper_ignores_return_immediately() -> None:
+    """A direct client that does not poll still gets the negotiation question in the response."""
+    from testing.mock_ran_agent.server_app import _BlockingSendRequestHandler
+
+    class _Inner:
+        seen: bool | None = None
+
+        async def on_message_send(self, params: Any, context: Any) -> str:
+            del context
+            self.seen = params.configuration.return_immediately
+            return "task"
+
+    class _Configuration:
+        return_immediately = True
+
+    class _Params:
+        configuration = _Configuration()
+
+    inner = _Inner()
+    handler = _BlockingSendRequestHandler(inner)
+    params = _Params()
+
+    assert await handler.on_message_send(params, object()) == "task"
+    assert inner.seen is False

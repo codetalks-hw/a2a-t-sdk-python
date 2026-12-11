@@ -119,6 +119,40 @@ EMS_SESSION_EXPIRES_SECONDS: Final[int] = 1800
 #: bed makes that fallback fail loudly instead of silently reaching the mock.
 SERVE_AGENT_CARD_ENV_KEY: Final[str] = "A2AT_SAMPLE_MOCK_SERVE_AGENT_CARD"
 
+#: Environment key making every ``message:send`` block even when the client passes
+#: ``returnImmediately``. Direct pure-A2A clients that do not poll after a non-blocking send
+#: otherwise never observe the ``INPUT_REQUIRED`` question the negotiation produces.
+FORCE_BLOCKING_SEND_ENV_KEY: Final[str] = "A2AT_SAMPLE_MOCK_FORCE_BLOCKING_SEND"
+
+
+class _BlockingSendRequestHandler:
+    """Ignore a client's ``returnImmediately`` and wait for the first Task event.
+
+    This is a test-bed convenience, not protocol behaviour: the A2A spec lets a client ask for an
+    immediate Task and poll later. A direct pure-A2A client that sends a Modify and then stops
+    polling would miss the negotiation question; forcing blocking makes the question part of the
+    response so a live acceptance run can observe it.
+    """
+
+    def __init__(self, inner: Any) -> None:
+        """Wrap one request handler."""
+        self._inner = inner
+
+    def __getattr__(self, name: str) -> Any:
+        """Delegate every other handler surface to the wrapped object."""
+        return getattr(self._inner, name)
+
+    async def on_message_send(self, params: Any, context: Any) -> Any:
+        """Force a blocking send and delegate."""
+        params.configuration.return_immediately = False
+        return await self._inner.on_message_send(params, context)
+
+
+def _force_blocking_send_from_env() -> bool:
+    """Return whether the standalone mock should ignore ``returnImmediately``."""
+    value = os.environ.get(FORCE_BLOCKING_SEND_ENV_KEY, "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
 
 def _serve_agent_card_from_env() -> bool:
     """Return whether the standalone mock should expose the discovery endpoints."""
@@ -385,6 +419,8 @@ def build_rest_app(
             config=observability_config,
         )
 
+    if _force_blocking_send_from_env():
+        request_handler = _BlockingSendRequestHandler(request_handler)
     rest_routes = list(create_rest_routes(cast(Any, request_handler)))
     if not serve_agent_card:
         rest_routes = _without_extended_agent_card(rest_routes)
