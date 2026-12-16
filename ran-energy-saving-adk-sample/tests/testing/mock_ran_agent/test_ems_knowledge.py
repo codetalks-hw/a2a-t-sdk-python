@@ -300,3 +300,22 @@ def test_an_answer_that_quotes_the_old_windows_in_parentheses_is_read_as_the_cor
         ("08:00", "10:00", 10.0),
         ("10:00", "18:00", 5.0),
     ]
+
+
+def test_an_answer_that_transitions_from_10_to_5_does_not_invent_a_10mbps_segment() -> None:
+    """Case 28 R2/R3 answers: old rates and dropped entries are prose, not targets."""
+    r2 = parse_answer_facts(
+        "Lower the 08:00-11:00 segment from 10Mbps to 5Mbps, keeping 11:00-18:00 at 5Mbps, "
+        "for a target of 5Mbps from 08:00 to 11:00 and 5Mbps from 11:00 to 18:00."
+    )
+    r3 = parse_answer_facts(
+        "The remaining conflict is between 10Mbps and 5Mbps over 11:00 to 18:00, which the "
+        "client already lowered to 5Mbps in the previous answer. Use the non-overlapping "
+        "target 5Mbps from 08:00 to 11:00 and 5Mbps from 11:00 to 18:00, with the earlier "
+        "10Mbps entry over 11:00 to 18:00 dropped."
+    )
+
+    for facts in (r2, r3):
+        assert sorted(
+            (target.start, target.end, target.rate_mbps) for target in facts.targets
+        ) == [("08:00", "11:00", 5.0), ("11:00", "18:00", 5.0)]

@@ -84,8 +84,16 @@ DEFAULT_TARGET_PROPOSAL: Final[str] = (
 
 #: One rate followed by the prose window the corpus and the vendor write, e.g.
 #: "10 Mbit/s from 08:00 to 12:00".
+#:
+#: The gap must not cross a second rate or a word that marks a rejected/old target: an answer
+#: that explains itself ("lower the segment from 10Mbps to 5Mbps, keeping 11:00-18:00 at 5Mbps"
+#: or "the earlier 10Mbps entry over 11:00 to 18:00 dropped") quotes the old rate next to a
+#: window, and pairing them resurrects the overlap the client just resolved.
 _PROSE_RATE_FIRST: Final[re.Pattern[str]] = re.compile(
-    r"(?P<rate>\d+(?:\.\d+)?)\s*(?:Mbit/s|Mbits?|Mbps)\b[^.\n]{0,24}?"
+    r"(?P<rate>\d+(?:\.\d+)?)\s*(?:Mbit/s|Mbits?|Mbps)\b"
+    r"(?:(?!\d+(?:\.\d+)?\s*(?:Mbit/s|Mbits?|Mbps)\b)"
+    r"(?!\b(?:entr(?:y|ies)|earlier|previous(?:ly)?|old|original|dropped?|rejected?|conflict)\b)"
+    r"[^.\n]){0,24}?"
     r"(?P<start>\d{1,2}:\d{2})(?::\d{2})?\s*(?:~|～|-|–|—|\bto\b|until|至|到)\s*"
     r"(?P<end>\d{1,2}:\d{2})",
     re.IGNORECASE,
@@ -495,7 +503,8 @@ def feasibility_question(facts: RequestFacts) -> str:
         return f"{FEASIBILITY_QUESTION}."
     windows = _distinct_windows(targets, facts.windows)
     if len(targets) > 1 or len({(target.start, target.end) for target in targets}) > 1:
-        lines = "\n".join(_target_bullet(target) for target in targets)
+        ordered = sorted(targets, key=lambda target: (target.start, target.end))
+        lines = "\n".join(_target_bullet(target) for target in ordered)
         return (
             f"{FEASIBILITY_QUESTION}.\nCurrent targets:\n{lines}\n"
             "Please confirm whether you still want to proceed with these targets, or provide "
