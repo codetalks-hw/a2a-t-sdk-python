@@ -91,6 +91,14 @@ _PROSE_RATE_FIRST: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 
+#: One window followed by its rate with an arrow, e.g. "08:00-12:00→10Mbps,12:00-18:00→5Mbps".
+#: The corpus writes answers in this form.
+_PROSE_WINDOW_ARROW: Final[re.Pattern[str]] = re.compile(
+    r"(?P<start>\d{1,2}:\d{2})(?::\d{2})?\s*(?:~|～|-|–|—|至|到)\s*(?P<end>\d{1,2}:\d{2})(?::\d{2})?"
+    r"\s*(?:→|->|⇒)\s*(?P<rate>\d+(?:\.\d+)?)\s*(?:Mbit/s|Mbits?|Mbps)\b",
+    re.IGNORECASE,
+)
+
 #: One rate in a plain answer ("lower it to 5Mbps").
 _PROSE_RATE: Final[re.Pattern[str]] = re.compile(
     r"(\d+(?:\.\d+)?)\s*(?:Mbit/s|Mbits?|Mbps)\b", re.IGNORECASE
@@ -176,12 +184,15 @@ class RequestFacts:
         region: the last region the request names, or ``None``.
         targets: guaranteed-throughput targets in source order.
         outage_hours: duration of the outage the request names, or ``None``.
+        windows: every ``HH:MM-HH:MM`` window the text names, in source order. The vendor echoes
+            the current rate over the outage windows when it asks the client to confirm.
     """
 
     operation: str
     region: str | None
     targets: tuple[KnowledgeTarget, ...]
     outage_hours: float | None
+    windows: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +238,17 @@ def parse_prose_segments(text: str) -> tuple[TargetSegment, ...]:
     """
     if not isinstance(text, str) or not text.strip():
         return ()
+    arrowed = tuple(
+        TargetSegment(
+            _clock(match.group("start")),
+            _clock(match.group("end")),
+            float(match.group("rate")),
+            match.group(0),
+        )
+        for match in _PROSE_WINDOW_ARROW.finditer(text)
+    )
+    if arrowed:
+        return arrowed
     paired = tuple(
         TargetSegment(
             _clock(match.group("start")),
@@ -406,6 +428,7 @@ def parse_request_facts(text: str, *, configured_region: str = "") -> RequestFac
         region=find_region(text, configured_region=configured_region),
         targets=targets,
         outage_hours=energy_rules.outage_duration_hours(text),
+        windows=find_windows(text),
     )
 
 
@@ -428,23 +451,95 @@ def _information_finding() -> KnowledgeFinding:
     )
 
 
-def _target_finding() -> KnowledgeFinding:
+def _target_finding(targets: Sequence[KnowledgeTarget]) -> KnowledgeFinding:
+    lines = [
+        _target_bullet(target)
+        for target in targets
+        if target.rate_mbps is not None
+    ]
+    question = TARGET_CONFLICT_QUESTION
+    if lines:
+        # Echo the conflicting targets the request itself stated; never a proposed replacement.
+        question += (
+            "\nCurrent conflicting targets:\n"
+            + "\n".join(lines)
+            + "\nPlease provide non-overlapping time ranges and confirm the adjusted target."
+        )
     return KnowledgeFinding(
         kind=FINDING_TARGET,
         detail="the request's target segments overlap",
-        # No proposal: the vendor cannot invent a target the operator never stated.
-        question=TARGET_CONFLICT_QUESTION,
+        question=question,
     )
 
 
-def _feasibility_finding(outage_hours: float, rate_mbps: float) -> KnowledgeFinding:
+def _feasibility_finding(facts: RequestFacts) -> KnowledgeFinding:
+    """Build the vendor's "Not feasible, please confirm." question with the current target echo.
+
+    The vendor restates the target the client just supplied (rate and windows) and offers no
+    alternative value. A client must read the echoed rate as the current target, not as a
+    feasible recommendation.
+    """
+    rates = [target.rate_mbps for target in facts.targets if target.rate_mbps is not None]
+    strongest = max(rates) if rates else 0.0
     return KnowledgeFinding(
         kind=FINDING_FEASIBILITY,
-        detail=f"an outage of {outage_hours:g}h at {rate_mbps:g}Mbps is infeasible",
-        # The vendor's standard-A2A front end does not render the business detail: every
-        # infeasible round is the same terse sentence and the client derives the concession.
-        question=FEASIBILITY_QUESTION,
+        detail=f"an outage of {facts.outage_hours or 0.0:g}h at {strongest:g}Mbps is infeasible",
+        question=feasibility_question(facts),
     )
+
+
+def feasibility_question(facts: RequestFacts) -> str:
+    """Return the vendor's feasibility question with the current targets echoed back."""
+    targets = [target for target in facts.targets if target.rate_mbps is not None]
+    if not targets:
+        return f"{FEASIBILITY_QUESTION}."
+    windows = _distinct_windows(targets, facts.windows)
+    if len(targets) > 1 or len({(target.start, target.end) for target in targets}) > 1:
+        lines = "\n".join(_target_bullet(target) for target in targets)
+        return (
+            f"{FEASIBILITY_QUESTION}.\nCurrent targets:\n{lines}\n"
+            "Please confirm whether you still want to proceed with these targets, or provide "
+            "adjusted rates/time ranges that are feasible."
+        )
+    rate = targets[0].rate_mbps
+    if len(windows) > 1:
+        parts = [f"{rate:g} Mbps during {start}-{end}" for start, end in windows]
+        phrase = _join_and(parts)
+        target_line = f"The current rate target is {phrase}."
+    else:
+        start, end = windows[0] if windows else (targets[0].start, targets[0].end)
+        target_line = f"The current rate target is {rate:g} Mbps during {start}-{end}."
+    return (
+        f"{FEASIBILITY_QUESTION}.\n{target_line}\n"
+        "Please provide the rate and time range in HH:MM-HH:MM format that you would like to use."
+    )
+
+
+def _target_bullet(target: KnowledgeTarget) -> str:
+    """Render one current target as a vendor bullet line."""
+    return f"- {target.rate_mbps:g} Mbps from {target.start} to {target.end}"
+
+
+def _distinct_windows(
+    targets: Sequence[KnowledgeTarget],
+    windows: Sequence[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Return the distinct windows of the current target, in source order."""
+    chosen: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for window in list(windows) + [(target.start, target.end) for target in targets]:
+        if window in seen:
+            continue
+        seen.add(window)
+        chosen.append(window)
+    return chosen
+
+
+def _join_and(parts: Sequence[str]) -> str:
+    """Join phrases as ``a``, ``b and c``."""
+    if len(parts) <= 1:
+        return "".join(parts)
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
 def _region_finding(region: str, language: str, served_region: str = "") -> KnowledgeFinding:
@@ -481,11 +576,10 @@ def check_request_facts(
         return [_information_finding()]
     segments = _target_segments(facts.targets)
     if has_overlap(segments):
-        return [_target_finding()]
+        return [_target_finding(facts.targets)]
     rates = [target.rate_mbps for target in facts.targets]
     if energy_rules.is_outage_infeasible(facts.outage_hours, rates):
-        strongest = max(rate for rate in rates if rate is not None)
-        return [_feasibility_finding(facts.outage_hours or 0.0, strongest)]
+        return [_feasibility_finding(facts)]
     if facts.region and not is_served_region(
         facts.region,
         served_region=served_region,

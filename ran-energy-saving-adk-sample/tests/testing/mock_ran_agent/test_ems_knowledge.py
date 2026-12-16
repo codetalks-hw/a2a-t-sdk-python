@@ -250,7 +250,11 @@ def test_the_overlap_question_names_no_target_the_operator_did_not_state() -> No
 
     assert findings[0].question == (
         "Overlapping time periods in the rate guarantee target prevent determining a unique "
-        "target for the overlap."
+        "target for the overlap.\n"
+        "Current conflicting targets:\n"
+        "- 10 Mbps from 08:00 to 12:00\n"
+        "- 5 Mbps from 10:00 to 18:00\n"
+        "Please provide non-overlapping time ranges and confirm the adjusted target."
     )
     assert findings[0].proposal is None
 

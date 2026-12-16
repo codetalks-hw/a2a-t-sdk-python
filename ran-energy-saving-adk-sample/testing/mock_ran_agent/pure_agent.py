@@ -132,17 +132,15 @@ class PureAgentPolicy(PureTargetPolicy):
             # The answer is the authoritative target of this round. Keeping the original target
             # would make a feasibility concession impossible: the rejected rate would still be
             # present in the merged text.
+            original = parse_request_facts(
+                state.original_text, configured_region=self._served_region
+            )
             facts = RequestFacts(
                 operation=self._operation(state.original_text),
-                region=answer_facts.region
-                or parse_request_facts(
-                    state.original_text, configured_region=self._served_region
-                ).region,
+                region=answer_facts.region or original.region,
                 targets=answer_facts.targets,
-                outage_hours=answer_facts.outage_hours
-                or parse_request_facts(
-                    state.original_text, configured_region=self._served_region
-                ).outage_hours,
+                outage_hours=answer_facts.outage_hours or original.outage_hours,
+                windows=answer_facts.windows or original.windows,
             )
         else:
             facts = await self._understand(
@@ -333,6 +331,7 @@ def _merge_facts(
         region=region,
         targets=targets,
         outage_hours=outage,
+        windows=deterministic.windows,
     )
 
 

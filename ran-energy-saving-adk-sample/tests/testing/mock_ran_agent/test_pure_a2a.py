@@ -634,7 +634,11 @@ async def test_the_feasibility_question_is_the_vendor_sentence() -> None:
 
     task = outcome.input_required_task
     assert task is not None
-    assert task.status.message.parts[0].text == "Not feasible, please confirm"
+    assert task.status.message.parts[0].text == (
+        "Not feasible, please confirm.\n"
+        "The current rate target is 10 Mbps during 08:00-18:00.\n"
+        "Please provide the rate and time range in HH:MM-HH:MM format that you would like to use."
+    )
     assert pure_metadata(task).get("phase") == "feasibility"
 
 
@@ -670,7 +674,14 @@ async def test_a_target_negotiation_that_turns_infeasible_tags_the_feasibility_p
     )
     retried = corrected.input_required_task
     assert retried is not None
-    assert retried.status.message.parts[0].text == "Not feasible, please confirm"
+    assert retried.status.message.parts[0].text == (
+        "Not feasible, please confirm.\n"
+        "Current targets:\n"
+        "- 10 Mbps from 08:00 to 12:00\n"
+        "- 5 Mbps from 12:00 to 18:00\n"
+        "Please confirm whether you still want to proceed with these targets, or provide "
+        "adjusted rates/time ranges that are feasible."
+    )
     assert pure_metadata(retried).get("phase") == "feasibility"
 
 
@@ -840,7 +851,9 @@ async def test_a_vague_site_reference_asks_for_the_list_then_checks_feasibility(
 
     feasibility = second.input_required_task
     assert feasibility is not None
-    assert feasibility.status.message.parts[0].text == "Not feasible, please confirm"
+    assert feasibility.status.message.parts[0].text.startswith(
+        "Not feasible, please confirm.\nThe current rate target is 5 Mbps during 00:00-05:00."
+    )
     assert pure_metadata(feasibility).get("phase") == "feasibility"
 
     resolved = await handler.handle(
@@ -921,3 +934,118 @@ async def test_compact_catalogue_region_names_count_as_several_regions() -> None
 
     assert resolved.resume_prompt is not None
     assert handler.state_for(task.id) is None
+
+
+async def test_the_vendor_echoes_the_current_targets_on_each_infeasible_round() -> None:
+    """Case 28 vendor flow: overlap list, then Not feasible echoing the current targets."""
+    handler = _agent_handler()
+    settled = _settled_task()
+    first = await handler.handle(
+        _context(
+            "Because LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the A2ATestRegion zone "
+            "experienced a power outage from 08:00 to 18:00 on the second day, the guaranteed "
+            "bandwidth for LTE_RF_1039 and NRDT_Peru_102_63_21_15 needs to be modified to "
+            "10 Mbit/s from 08:00 to 12:00 and 5 Mbit/s from 11:00 to 18:00.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+    task = first.input_required_task
+    assert task is not None
+    assert task.status.message.parts[0].text.startswith(
+        "Overlapping time periods in the rate guarantee target"
+    )
+    assert (
+        "Current conflicting targets:\n"
+        "- 10 Mbps from 08:00 to 12:00\n"
+        "- 5 Mbps from 11:00 to 18:00" in task.status.message.parts[0].text
+    )
+
+    second = await handler.handle(
+        _context(
+            "The corrected rate guarantee target is: 10 Mbps from 08:00-11:00; "
+            "5 Mbps from 11:00-18:00.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+    retried = second.input_required_task
+    assert retried is not None
+    assert retried.status.message.parts[0].text == (
+        "Not feasible, please confirm.\n"
+        "Current targets:\n"
+        "- 10 Mbps from 08:00 to 11:00\n"
+        "- 5 Mbps from 11:00 to 18:00\n"
+        "Please confirm whether you still want to proceed with these targets, or provide "
+        "adjusted rates/time ranges that are feasible."
+    )
+
+    third = await handler.handle(
+        _context(
+            "The corrected rate guarantee target is: 5 Mbps from 08:00-11:00; "
+            "5 Mbps from 11:00-18:00.",
+            task=retried,
+            task_id=retried.id,
+            context_id=retried.context_id,
+        )
+    )
+    retried_again = third.input_required_task
+    assert retried_again is not None
+    assert (
+        "- 5 Mbps from 08:00 to 11:00\n- 5 Mbps from 11:00 to 18:00"
+        in retried_again.status.message.parts[0].text
+    )
+
+    final = await handler.handle(
+        _context(
+            "The corrected rate guarantee target is: 2 Mbps from 08:00-11:00; "
+            "2 Mbps from 11:00-18:00.",
+            task=retried_again,
+            task_id=retried_again.id,
+            context_id=retried_again.context_id,
+        )
+    )
+    assert final.modify_prompt is not None
+
+
+async def test_the_vendor_expands_a_single_rate_over_the_outage_windows() -> None:
+    """Case 30 vendor flow: the current rate is echoed per outage window on each round."""
+    handler = _agent_handler()
+    settled = _settled_task()
+    first = await handler.handle(
+        _context(
+            "Due to power outages at LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the "
+            "A2ATestRegion area from 08:00 to 10:00 and from 15:00 to 18:00 on the second day, "
+            "the guaranteed bandwidth for LTE_RF_1039 and NRDT_Peru_102_63_21_15 during the "
+            "power outage period needs to be modified to 15 Mbps.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+    task = first.input_required_task
+    assert task is not None
+    assert task.status.message.parts[0].text == (
+        "Not feasible, please confirm.\n"
+        "The current rate target is 15 Mbps during 08:00-10:00 and 15 Mbps during 15:00-18:00.\n"
+        "Please provide the rate and time range in HH:MM-HH:MM format that you would like to use."
+    )
+
+    second = await handler.handle(
+        _context(
+            "Lower the guaranteed throughput target to 10Mbps for both LTE_RF_1039 and "
+            "NRDT_Peru_102_63_21_15 during the outage windows 08:00-10:00 and 15:00-18:00 on "
+            "the second day.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+    retried = second.input_required_task
+    assert retried is not None
+    assert (
+        "The current rate target is 10 Mbps during 08:00-10:00 and 10 Mbps during 15:00-18:00."
+        in retried.status.message.parts[0].text
+    )
