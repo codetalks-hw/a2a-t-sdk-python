@@ -1115,6 +1115,57 @@ async def test_answers_that_quote_the_old_rate_in_prose_do_not_resurrect_the_ove
     assert final.modify_prompt is not None
 
 
+async def test_the_per_site_case_29_flow_converges_in_three_feasibility_rounds() -> None:
+    """Case 29: per-site rates over the same window are feasibility, not an overlap."""
+    handler = _agent_handler()
+    settled = _settled_task()
+    first = await handler.handle(
+        _context(
+            "Due to a power outage at LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the "
+            "A2ATestRegion area from 08:00 to 18:00 on the second day, the guaranteed bandwidth "
+            "of LTE_RF_1039 needs to be changed to 15 Mbit/s from 08:00 to 18:00, and the "
+            "guaranteed bandwidth of NRDT_Peru_102_63_21_15 needs to be changed to 2 Mbit/s "
+            "from 08:00 to 18:00.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+    task = first.input_required_task
+    assert task is not None
+    text = task.status.message.parts[0].text
+    assert text.startswith("Not feasible, please confirm.")
+    assert "- 15 Mbps from 08:00 to 18:00\n- 2 Mbps from 08:00 to 18:00" in text
+    assert pure_metadata(task).get("phase") == "feasibility"
+
+    for rate in ("10", "5"):
+        step = await handler.handle(
+            _context(
+                f"Lower the guaranteed throughput target for LTE_RF_1039 to {rate}Mbps during "
+                "the outage.",
+                task=task,
+                task_id=task.id,
+                context_id=task.context_id,
+            )
+        )
+        task = step.input_required_task
+        assert task is not None
+        assert f"The current rate target is {rate} Mbps during 08:00-18:00." in (
+            task.status.message.parts[0].text
+        )
+
+    final = await handler.handle(
+        _context(
+            "Lower the guaranteed throughput target for LTE_RF_1039 to 2Mbps during the outage.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+    assert final.modify_prompt is not None
+    assert "{08:00-18:00,2Mbps}" in final.modify_prompt
+
+
 async def test_the_setup_template_flow_resolves_rate_only_ladder_answers(monkeypatch) -> None:
     """Yellow-zone case 28 with the "Current setup / Proposed rates" template.
 

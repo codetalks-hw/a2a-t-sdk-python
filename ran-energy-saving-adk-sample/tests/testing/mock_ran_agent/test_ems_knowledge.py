@@ -373,6 +373,34 @@ def test_the_setup_template_echoes_sites_scenario_and_proposed_rates() -> None:
     )
 
 
+def test_per_site_targets_over_the_same_window_are_not_a_conflict() -> None:
+    """Case 29: LTE_RF_1039 at 15 Mbps and NRDT_Peru_... at 2 Mbps over 08:00-18:00."""
+    facts = parse_request_facts(
+        "Due to a power outage at LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the A2ATestRegion "
+        "area from 08:00 to 18:00 on the second day, the guaranteed bandwidth of LTE_RF_1039 "
+        "needs to be changed to 15 Mbit/s from 08:00 to 18:00, and the guaranteed bandwidth of "
+        "NRDT_Peru_102_63_21_15 needs to be changed to 2 Mbit/s from 08:00 to 18:00."
+    )
+
+    assert [(target.rate_mbps, target.site) for target in facts.targets] == [
+        (15.0, "LTE_RF_1039"),
+        (2.0, "NRDT_Peru_102_63_21_15"),
+    ]
+    assert [
+        finding.kind
+        for finding in check_request_facts(facts, served_region="A2ATestRegion")
+    ] == ["feasibility"]
+
+
+def test_the_same_site_over_the_same_window_is_still_a_conflict() -> None:
+    """Case 28: one target list for both sites still overlaps and asks for a correction."""
+    findings = check_request_facts(
+        parse_request_facts(_CASE_28_REQUEST), served_region="A2ATestRegion"
+    )
+
+    assert [finding.kind for finding in findings] == ["target"]
+
+
 def test_the_setup_template_expands_one_rate_over_the_outage_windows() -> None:
     facts = parse_request_facts(_CASE_30_REQUEST)
 

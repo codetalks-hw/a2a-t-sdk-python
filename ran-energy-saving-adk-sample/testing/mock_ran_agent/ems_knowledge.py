@@ -187,12 +187,14 @@ class KnowledgeTarget:
         end: target end clock, ``HH:MM``.
         text: the operator's target content (a canonical segment or the model's phrase).
         rate_mbps: numeric rate used by the business checks.
+        site: site the target belongs to when the request assigns it, or ``None``.
     """
 
     start: str
     end: str
     text: str
     rate_mbps: float | None
+    site: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,11 +315,11 @@ def numeric_targets(text: str) -> tuple[KnowledgeTarget, ...]:
     segments = find_segments(text)
     braced = [segment for segment in segments if segment.raw.strip().startswith("{")]
     if braced:
-        return _dedupe_targets(_knowledge_targets(braced))
+        return _dedupe_targets(_knowledge_targets(braced, text))
     prose = parse_prose_segments(text)
     if prose:
-        return _dedupe_targets(_knowledge_targets(prose))
-    targets: list[KnowledgeTarget] = list(_knowledge_targets(segments))
+        return _dedupe_targets(_knowledge_targets(prose, text))
+    targets: list[KnowledgeTarget] = list(_knowledge_targets(segments, text))
     if targets:
         return _dedupe_targets(targets)
     # A single stated rate with no window inherits the request's energy-saving range (or the full
@@ -330,22 +332,48 @@ def numeric_targets(text: str) -> tuple[KnowledgeTarget, ...]:
                 end=end,
                 text=f"{float(rate.group(1)):g}Mbps",
                 rate_mbps=float(rate.group(1)),
+                site=_site_before(text, rate.start()),
             )
         )
     return _dedupe_targets(targets)
 
 
-def _knowledge_targets(segments: Iterable[TargetSegment]) -> list[KnowledgeTarget]:
-    """Adapt grammar segments to the knowledge-layer target form."""
-    return [
-        KnowledgeTarget(
-            start=segment.start,
-            end=segment.end,
-            text=segment.canonical(),
-            rate_mbps=segment.rate_mbps,
+def _knowledge_targets(segments: Iterable[TargetSegment], text: str = "") -> list[KnowledgeTarget]:
+    """Adapt grammar segments to the knowledge-layer target form, with their site owner."""
+    targets: list[KnowledgeTarget] = []
+    cursor = 0
+    for segment in segments:
+        offset = text.find(segment.raw, cursor) if text else -1
+        if offset >= 0:
+            cursor = offset + len(segment.raw)
+        targets.append(
+            KnowledgeTarget(
+                start=segment.start,
+                end=segment.end,
+                text=segment.canonical(),
+                rate_mbps=segment.rate_mbps,
+                site=_site_before(text, offset) if offset >= 0 else None,
+            )
         )
-        for segment in segments
-    ]
+    return targets
+
+
+def _site_before(text: str, offset: int) -> str | None:
+    """Return the last site identifier of the clause that ends at ``offset``.
+
+    A request may give different sites different rates over the same window ("LTE_RF_1039 ...
+    15 Mbit/s from 08:00 to 18:00, and NRDT_Peru_... 2 Mbit/s from 08:00 to 18:00", case 29).
+    Those targets belong to different sites, so the clause before each target names its owner.
+    Clause separators are sentence and comma/semicolon marks; an answer that names no site in
+    the clause yields ``None``.
+    """
+    if offset <= 0 or not text:
+        return None
+    prefix = text[:offset]
+    boundary = max(prefix.rfind(sep) for sep in ".!?。！？,，;；")
+    clause = prefix[boundary + 1 :] if boundary >= 0 else prefix
+    sites = list(_SITE_IDENTIFIER.finditer(clause))
+    return sites[-1].group(0) if sites else None
 
 
 def _dedupe_targets(targets: Iterable[KnowledgeTarget]) -> tuple[KnowledgeTarget, ...]:
@@ -661,6 +689,24 @@ def _region_finding(region: str, language: str, served_region: str = "") -> Know
     )
 
 
+def _targets_conflict(targets: Sequence[KnowledgeTarget]) -> bool:
+    """Return whether targets of the same site have overlapping time windows.
+
+    The vendor model is by-site: LTE_RF_1039 at 15 Mbps and NRDT_Peru_... at 2 Mbps over the
+    same 08:00-18:00 outage are not a conflict (case 29). Only when every target names its site
+    can the overlap check be scoped to each owner; an unattributed list keeps the global check.
+    """
+    segments = _target_segments(targets)
+    if not segments:
+        return False
+    if not all(target.site is not None for target in targets):
+        return has_overlap(segments)
+    groups: dict[str, list[TargetSegment]] = {}
+    for target, segment in zip(targets, segments):
+        groups.setdefault(target.site or "", []).append(segment)
+    return any(has_overlap(group) for group in groups.values())
+
+
 def check_request_facts(
     facts: RequestFacts,
     *,
@@ -684,8 +730,7 @@ def check_request_facts(
     """
     if not facts.targets:
         return [_information_finding()]
-    segments = _target_segments(facts.targets)
-    if has_overlap(segments):
+    if _targets_conflict(facts.targets):
         return [_target_finding(facts.targets)]
     rates = [target.rate_mbps for target in facts.targets]
     if energy_rules.is_outage_infeasible(facts.outage_hours, rates):
