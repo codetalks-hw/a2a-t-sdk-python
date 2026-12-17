@@ -135,12 +135,18 @@ class PureAgentPolicy(PureTargetPolicy):
             original = parse_request_facts(
                 state.original_text, configured_region=self._served_region
             )
+            targets = answer_facts.targets
+            windows = answer_facts.windows
+            if not find_windows(answer):
+                targets = _rerated_current_targets(targets, state, original)
+                windows = tuple((target.start, target.end) for target in targets)
             facts = RequestFacts(
                 operation=self._operation(state.original_text),
                 region=answer_facts.region or original.region,
-                targets=answer_facts.targets,
+                targets=targets,
                 outage_hours=answer_facts.outage_hours or original.outage_hours,
-                windows=answer_facts.windows or original.windows,
+                windows=windows or original.windows,
+                sites=answer_facts.sites or original.sites,
             )
         else:
             facts = await self._understand(
@@ -148,7 +154,7 @@ class PureAgentPolicy(PureTargetPolicy):
             )
         finding = self._first_finding(facts, language)
         if finding is None:
-            target = render_target(facts) or answer
+            target = render_target(_expanded_targets(facts)) or answer
             return PureResolution(kind="resolved", target=target)
         if state.round >= state.max_rounds:
             return PureResolution(
@@ -158,6 +164,7 @@ class PureAgentPolicy(PureTargetPolicy):
                     f"{finding.detail}"
                 ),
             )
+        state.current_target = render_target(facts)
         return PureResolution(kind="retry", question=finding.question, phase=finding.kind)
 
     def _operation(self, text: str) -> str:
@@ -267,6 +274,95 @@ class PureAgentPolicy(PureTargetPolicy):
         )
 
 
+def _rerated_current_targets(
+    answer_targets: tuple[KnowledgeTarget, ...],
+    state: PureNegotiationState,
+    original: RequestFacts,
+) -> tuple[KnowledgeTarget, ...]:
+    """Apply a rate-only answer to the windows of the target the server echoed last.
+
+    The client's deterministic concession ladder answers "Lower the guaranteed throughput
+    target to 5Mbps during the outage." without restating the windows. Reading that as a
+    full-day target would lose the negotiated windows, so the windows of the previous echoed
+    target stay authoritative; the original request's windows are the fallback of the first
+    rate-only round.
+    """
+    rates = [target.rate_mbps for target in answer_targets if target.rate_mbps is not None]
+    if not rates:
+        return answer_targets
+    rate = min(rates)
+    windows = list(find_windows(state.current_target or ""))
+    if not windows:
+        windows = _original_windows(original)
+    if not windows:
+        return answer_targets
+    return tuple(
+        KnowledgeTarget(
+            start=start,
+            end=end,
+            text=f"{{{start}-{end},{rate:g}Mbps}}",
+            rate_mbps=rate,
+        )
+        for start, end in windows
+    )
+
+
+def _original_windows(original: RequestFacts) -> list[tuple[str, str]]:
+    """Return the target windows of the original request, in written order."""
+    windows: list[tuple[str, str]] = []
+    for window in original.windows:
+        if window not in windows:
+            windows.append(window)
+    if len(windows) > 1:
+        envelope = (
+            min(window[0] for window in windows),
+            max(window[1] for window in windows),
+        )
+        if envelope in windows:
+            # A request restates the outage envelope next to its target windows; a rate-only
+            # answer lowers the target windows, not the whole outage span.
+            windows = [window for window in windows if window != envelope]
+    if not windows:
+        windows = [(target.start, target.end) for target in original.targets]
+    return windows
+
+
+def _expanded_targets(facts: RequestFacts) -> RequestFacts:
+    """Expand one rate stated over several outage windows into one target per window.
+
+    The client ladder answer "Lower ... to 2Mbps during the outage windows 08:00-10:00 and
+    15:00-18:00." parses as one target (the first window) plus the named windows; the accepted
+    target must cover every window the answer names.
+    """
+    rates = {target.rate_mbps for target in facts.targets if target.rate_mbps is not None}
+    if len(rates) != 1 or len(facts.targets) != 1:
+        return facts
+    rate = next(iter(rates))
+    windows: list[tuple[str, str]] = []
+    for window in facts.windows:
+        if window not in windows:
+            windows.append(window)
+    if len(windows) <= 1:
+        return facts
+    targets = tuple(
+        KnowledgeTarget(
+            start=start,
+            end=end,
+            text=f"{{{start}-{end},{rate:g}Mbps}}",
+            rate_mbps=rate,
+        )
+        for start, end in windows
+    )
+    return RequestFacts(
+        operation=facts.operation,
+        region=facts.region,
+        targets=targets,
+        outage_hours=facts.outage_hours,
+        windows=tuple(windows),
+        sites=facts.sites,
+    )
+
+
 def _content_text(response: BaseMessage) -> str:
     """Return the text content of one model response."""
     content = getattr(response, "content", "")
@@ -332,6 +428,7 @@ def _merge_facts(
         targets=targets,
         outage_hours=outage,
         windows=deterministic.windows,
+        sites=deterministic.sites,
     )
 
 

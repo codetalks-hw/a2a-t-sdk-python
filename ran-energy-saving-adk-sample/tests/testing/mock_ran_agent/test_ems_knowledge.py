@@ -11,11 +11,14 @@ from a2a_t.core.validation_pipeline import FilledParamData
 from protocol.negotiation_kind import NegotiationKind
 from shared.task_schema import TASK_PARAM_SCHEMA
 from testing.mock_ran_agent.ems_knowledge import (
+    FEASIBILITY_TEMPLATE_ENV_KEY,
     build_knowledge_catalog,
     check_request_facts,
+    feasibility_question,
     parse_answer_facts,
     parse_request_facts,
     requests_aggressiveness,
+    setup_feasibility_question,
 )
 from testing.mock_ran_agent.task_t_precheck import RanDataTaskTPrecheck
 
@@ -319,3 +322,76 @@ def test_an_answer_that_transitions_from_10_to_5_does_not_invent_a_10mbps_segmen
         assert sorted(
             (target.start, target.end, target.rate_mbps) for target in facts.targets
         ) == [("08:00", "11:00", 5.0), ("11:00", "18:00", 5.0)]
+
+
+_CASE_28_REQUEST = (
+    "Because LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the A2ATestRegion zone experienced a "
+    "power outage from 08:00 to 18:00 on the second day, the guaranteed bandwidth for "
+    "LTE_RF_1039 and NRDT_Peru_102_63_21_15 needs to be modified to 10 Mbit/s from 08:00 to "
+    "12:00 and 5 Mbit/s from 11:00 to 18:00."
+)
+
+_CASE_30_REQUEST = (
+    "Due to power outages at LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the A2ATestRegion area "
+    "from 08:00 to 10:00 and from 15:00 to 18:00 on the second day, the guaranteed bandwidth for "
+    "LTE_RF_1039 and NRDT_Peru_102_63_21_15 during the power outage period needs to be modified "
+    "to 15 Mbps."
+)
+
+
+def test_a_single_rate_answer_names_every_outage_window() -> None:
+    """Client ladder reply: "to 5Mbps during the outage windows 08:00-10:00 and 15:00-18:00"."""
+    facts = parse_answer_facts(
+        "Lower the guaranteed throughput target to 5Mbps during the outage windows "
+        "08:00-10:00 and 15:00-18:00."
+    )
+
+    assert facts.targets[0].rate_mbps == 5.0
+    assert facts.windows == (("08:00", "10:00"), ("15:00", "18:00"))
+
+
+def test_the_setup_template_echoes_sites_scenario_and_proposed_rates() -> None:
+    """Yellow-zone case 28 R2 (2026-12-17): the new EMS "Current setup" template."""
+    facts = parse_request_facts(_CASE_28_REQUEST)
+
+    assert facts.sites == ("LTE_RF_1039", "NRDT_Peru_102_63_21_15")
+    assert setup_feasibility_question(facts) == (
+        "Not feasible, please confirm. The requested values need a small adjustment before this "
+        "task can continue.\n\n"
+        "Task: Modify energy-saving settings for LTE_RF_1039 and NRDT_Peru_102_63_21_15 in "
+        "A2ATestRegion during a power outage from 08:00 to 18:00.\n\n"
+        "Current setup:\n"
+        "- Sites: LTE_RF_1039, NRDT_Peru_102_63_21_15\n"
+        "- Scenario: Power outage (08:00–18:00)\n"
+        "- Proposed rates:\n"
+        "  - 10 Mbps from 08:00–12:00\n"
+        "  - 5 Mbps from 11:00–18:00\n\n"
+        "Please provide the corrected rate and time range in the format:\n"
+        "- Rate: <rate in Mbps>\n"
+        "- Time range: <HH:MM–HH:MM>\n\n"
+        "I will merge your values, re-validate, and submit the task once it passes."
+    )
+
+
+def test_the_setup_template_expands_one_rate_over_the_outage_windows() -> None:
+    facts = parse_request_facts(_CASE_30_REQUEST)
+
+    assert (
+        "- Proposed rates:\n"
+        "  - 15 Mbps from 08:00–10:00\n"
+        "  - 15 Mbps from 15:00–18:00\n"
+        in setup_feasibility_question(facts)
+    )
+
+
+def test_the_feasibility_template_switch_selects_the_setup_template(monkeypatch) -> None:
+    facts = parse_request_facts(_CASE_30_REQUEST)
+    monkeypatch.delenv(FEASIBILITY_TEMPLATE_ENV_KEY, raising=False)
+
+    assert feasibility_question(facts).startswith(
+        "Not feasible, please confirm.\nThe current rate target is 15 Mbps"
+    )
+
+    monkeypatch.setenv(FEASIBILITY_TEMPLATE_ENV_KEY, "setup")
+
+    assert "Current setup:" in feasibility_question(facts)

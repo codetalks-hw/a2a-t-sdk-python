@@ -53,6 +53,13 @@ FINDING_FEASIBILITY: Final[str] = "feasibility"
 #: derive the concession itself ("Not feasible, please confirm" in the yellow-zone report).
 FEASIBILITY_QUESTION: Final[str] = "Not feasible, please confirm"
 
+#: Echo template of the pure A2A feasibility question: ``targets`` (default) is the blue-zone
+#: 2026-12-16 "Current targets:" wording, ``setup`` the yellow-zone 2026-12-17 "Current setup /
+#: Proposed rates" template.
+FEASIBILITY_TEMPLATE_ENV_KEY: Final[str] = "A2AT_SAMPLE_MOCK_PURE_FEASIBILITY_TEMPLATE"
+FEASIBILITY_TEMPLATE_TARGETS: Final[str] = "targets"
+FEASIBILITY_TEMPLATE_SETUP: Final[str] = "setup"
+
 #: The vendor's overlap objection. It names no alternative on purpose: any target the vendor
 #: invents would be a value the operator never stated, and the client is right to refuse it.
 TARGET_CONFLICT_QUESTION: Final[str] = (
@@ -153,6 +160,11 @@ _MODIFY_VERB: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 
+#: A concrete site identifier (at least one underscore-separated part), e.g. ``LTE_RF_1039``.
+_SITE_IDENTIFIER: Final[re.Pattern[str]] = re.compile(
+    r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b"
+)
+
 #: An explicit aggressiveness value, which answers the aggressiveness question.
 _EXPLICIT_AGGRESSIVENESS: Final[re.Pattern[str]] = re.compile(
     r"\b(?:aggressive|conservative)\b", re.IGNORECASE
@@ -194,6 +206,7 @@ class RequestFacts:
         outage_hours: duration of the outage the request names, or ``None``.
         windows: every ``HH:MM-HH:MM`` window the text names, in source order. The vendor echoes
             the current rate over the outage windows when it asks the client to confirm.
+        sites: the concrete site identifiers the text names, in source order.
     """
 
     operation: str
@@ -201,6 +214,7 @@ class RequestFacts:
     targets: tuple[KnowledgeTarget, ...]
     outage_hours: float | None
     windows: tuple[tuple[str, str], ...] = ()
+    sites: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,6 +428,16 @@ def _looks_like_region_name(name: str) -> bool:
     )
 
 
+def find_sites(text: str) -> tuple[str, ...]:
+    """Return the concrete site identifiers one text names, in source order, deduplicated."""
+    sites: list[str] = []
+    for match in _SITE_IDENTIFIER.finditer(text):
+        name = match.group(0)
+        if name not in sites:
+            sites.append(name)
+    return tuple(sites)
+
+
 def parse_request_facts(text: str, *, configured_region: str = "") -> RequestFacts:
     """Extract the business facts the EMS needs from one plain request.
 
@@ -437,6 +461,7 @@ def parse_request_facts(text: str, *, configured_region: str = "") -> RequestFac
         targets=targets,
         outage_hours=energy_rules.outage_duration_hours(text),
         windows=find_windows(text),
+        sites=find_sites(text),
     )
 
 
@@ -496,8 +521,10 @@ def _feasibility_finding(facts: RequestFacts) -> KnowledgeFinding:
     )
 
 
-def feasibility_question(facts: RequestFacts) -> str:
+def feasibility_question(facts: RequestFacts, *, template: str | None = None) -> str:
     """Return the vendor's feasibility question with the current targets echoed back."""
+    if _feasibility_template(template) == FEASIBILITY_TEMPLATE_SETUP:
+        return setup_feasibility_question(facts)
     targets = [target for target in facts.targets if target.rate_mbps is not None]
     if not targets:
         return f"{FEASIBILITY_QUESTION}."
@@ -522,6 +549,80 @@ def feasibility_question(facts: RequestFacts) -> str:
         f"{FEASIBILITY_QUESTION}.\n{target_line}\n"
         "Please provide the rate and time range in HH:MM-HH:MM format that you would like to use."
     )
+
+
+def _feasibility_template(template: str | None) -> str:
+    """Return the feasibility echo template selected by the caller or the environment."""
+    value = (
+        template
+        if template is not None
+        else os.environ.get(FEASIBILITY_TEMPLATE_ENV_KEY, "")
+    )
+    if value.strip().lower() == FEASIBILITY_TEMPLATE_SETUP:
+        return FEASIBILITY_TEMPLATE_SETUP
+    return FEASIBILITY_TEMPLATE_TARGETS
+
+
+def setup_feasibility_question(facts: RequestFacts) -> str:
+    """Return the yellow-zone "Current setup / Proposed rates" feasibility template.
+
+    The yellow-zone EMS (case 28 R2, 2026-12-17) rejects the corrected target and lists the
+    client's own sites, scenario and proposed rates under ``Current setup``. The echoed rates
+    are the client's current target, never a feasible alternative.
+    """
+    targets = [target for target in facts.targets if target.rate_mbps is not None]
+    if not targets:
+        return f"{FEASIBILITY_QUESTION}."
+    sites = ", ".join(facts.sites) if facts.sites else "the requested sites"
+    task_sites = _join_and(facts.sites) if facts.sites else sites
+    region = facts.region or "the requested region"
+    start, end = _outage_span(facts, targets)
+    action = "Modify" if facts.operation == OPERATION_MODIFY else "Create"
+    rates = "\n".join(_proposed_rate_bullets(targets, facts.windows))
+    return (
+        f"{FEASIBILITY_QUESTION}. The requested values need a small adjustment before this "
+        "task can continue.\n\n"
+        f"Task: {action} energy-saving settings for {task_sites} in {region} during a power "
+        f"outage from {start} to {end}.\n\n"
+        "Current setup:\n"
+        f"- Sites: {sites}\n"
+        f"- Scenario: Power outage ({start}–{end})\n"
+        "- Proposed rates:\n"
+        f"{rates}\n\n"
+        "Please provide the corrected rate and time range in the format:\n"
+        "- Rate: <rate in Mbps>\n"
+        "- Time range: <HH:MM–HH:MM>\n\n"
+        "I will merge your values, re-validate, and submit the task once it passes."
+    )
+
+
+def _proposed_rate_bullets(
+    targets: Sequence[KnowledgeTarget],
+    windows: Sequence[tuple[str, str]],
+) -> list[str]:
+    """Render the current targets as the indented ``Proposed rates`` bullet lines."""
+    rates = {target.rate_mbps for target in targets}
+    distinct = _distinct_windows(targets, windows)
+    if len(rates) == 1 and len(distinct) > 1:
+        rate = targets[0].rate_mbps
+        return [f"  - {rate:g} Mbps from {start}–{end}" for start, end in distinct]
+    ordered = sorted(targets, key=lambda target: (target.start, target.end))
+    bullets = [
+        f"  - {target.rate_mbps:g} Mbps from {target.start}–{target.end}"
+        for target in ordered
+    ]
+    return list(dict.fromkeys(bullets))
+
+
+def _outage_span(
+    facts: RequestFacts,
+    targets: Sequence[KnowledgeTarget],
+) -> tuple[str, str]:
+    """Return the envelope (earliest start, latest end) of the current target windows."""
+    windows = _distinct_windows(targets, facts.windows)
+    if not windows:
+        return targets[0].start, targets[0].end
+    return min(window[0] for window in windows), max(window[1] for window in windows)
 
 
 def _target_bullet(target: KnowledgeTarget) -> str:
@@ -701,6 +802,9 @@ __all__ = [
     "DEFAULT_TARGET_PROPOSAL",
     "EXTRA_SERVED_ENV_KEY",
     "FEASIBILITY_QUESTION",
+    "FEASIBILITY_TEMPLATE_ENV_KEY",
+    "FEASIBILITY_TEMPLATE_SETUP",
+    "FEASIBILITY_TEMPLATE_TARGETS",
     "FINDING_FEASIBILITY",
     "FINDING_INFORMATION",
     "FINDING_REGION",
@@ -716,6 +820,7 @@ __all__ = [
     "extra_served_regions_from_env",
     "find_region",
     "find_regions",
+    "find_sites",
     "is_served_region",
     "numeric_targets",
     "parse_answer_facts",
@@ -723,4 +828,5 @@ __all__ = [
     "parse_request_facts",
     "render_target",
     "requests_aggressiveness",
+    "setup_feasibility_question",
 ]

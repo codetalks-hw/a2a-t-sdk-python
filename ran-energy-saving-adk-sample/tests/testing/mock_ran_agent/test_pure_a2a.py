@@ -1113,3 +1113,133 @@ async def test_answers_that_quote_the_old_rate_in_prose_do_not_resurrect_the_ove
         )
     )
     assert final.modify_prompt is not None
+
+
+async def test_the_setup_template_flow_resolves_rate_only_ladder_answers(monkeypatch) -> None:
+    """Yellow-zone case 28 with the "Current setup / Proposed rates" template.
+
+    The client answers the feasibility echo with rate-only ladder steps ("during the
+    outage"); each step must lower the echoed windows, not the full day.
+    """
+    monkeypatch.setenv("A2AT_SAMPLE_MOCK_PURE_FEASIBILITY_TEMPLATE", "setup")
+    handler = _agent_handler()
+    settled = _settled_task()
+    first = await handler.handle(
+        _context(
+            "Because LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the A2ATestRegion zone "
+            "experienced a power outage from 08:00 to 18:00 on the second day, the guaranteed "
+            "bandwidth for LTE_RF_1039 and NRDT_Peru_102_63_21_15 needs to be modified to "
+            "10 Mbit/s from 08:00 to 12:00 and 5 Mbit/s from 11:00 to 18:00.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+    overlap = first.input_required_task
+    assert overlap is not None
+
+    second = await handler.handle(
+        _context(
+            "The corrected rate guarantee target is: 10 Mbps from 08:00-11:00; "
+            "5 Mbps from 11:00-18:00.",
+            task=overlap,
+            task_id=overlap.id,
+            context_id=overlap.context_id,
+        )
+    )
+    task = second.input_required_task
+    assert task is not None
+    text = task.status.message.parts[0].text
+    assert "Current setup:\n- Sites: LTE_RF_1039, NRDT_Peru_102_63_21_15\n" in text
+    assert "  - 10 Mbps from 08:00–11:00\n  - 5 Mbps from 11:00–18:00" in text
+    assert pure_metadata(task).get("phase") == "feasibility"
+
+    third = await handler.handle(
+        _context(
+            "Lower the guaranteed throughput target to 5Mbps during the outage.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+    retried = third.input_required_task
+    assert retried is not None
+    assert "  - 5 Mbps from 08:00–11:00\n  - 5 Mbps from 11:00–18:00" in (
+        retried.status.message.parts[0].text
+    )
+
+    final = await handler.handle(
+        _context(
+            "Lower the guaranteed throughput target to 2Mbps during the outage.",
+            task=retried,
+            task_id=retried.id,
+            context_id=retried.context_id,
+        )
+    )
+    assert final.modify_prompt is not None
+    assert "{08:00-11:00,2Mbps}, {11:00-18:00,2Mbps}" in final.modify_prompt
+
+
+async def test_the_setup_template_flow_expands_case_30_window_answers(monkeypatch) -> None:
+    """Yellow-zone case 30: the ladder reply names both outage windows and stays two targets."""
+    monkeypatch.setenv("A2AT_SAMPLE_MOCK_PURE_FEASIBILITY_TEMPLATE", "setup")
+    handler = _agent_handler()
+    settled = _settled_task()
+    first = await handler.handle(
+        _context(
+            "Due to power outages at LTE_RF_1039 and NRDT_Peru_102_63_21_15 in the "
+            "A2ATestRegion area from 08:00 to 10:00 and from 15:00 to 18:00 on the second day, "
+            "the guaranteed bandwidth for LTE_RF_1039 and NRDT_Peru_102_63_21_15 during the "
+            "power outage period needs to be modified to 15 Mbps.",
+            task=settled,
+            task_id=settled.id,
+            context_id=settled.context_id,
+        )
+    )
+    task = first.input_required_task
+    assert task is not None
+    assert "  - 15 Mbps from 08:00–10:00\n  - 15 Mbps from 15:00–18:00" in (
+        task.status.message.parts[0].text
+    )
+
+    second = await handler.handle(
+        _context(
+            "Lower the guaranteed throughput target to 10Mbps during the outage windows "
+            "08:00-10:00 and 15:00-18:00.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+    task = second.input_required_task
+    assert task is not None
+    assert "  - 10 Mbps from 08:00–10:00\n  - 10 Mbps from 15:00–18:00" in (
+        task.status.message.parts[0].text
+    )
+
+    third = await handler.handle(
+        _context(
+            "Lower the guaranteed throughput target to 5Mbps during the outage windows "
+            "08:00-10:00 and 15:00-18:00.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+    task = third.input_required_task
+    assert task is not None
+    assert "  - 5 Mbps from 08:00–10:00\n  - 5 Mbps from 15:00–18:00" in (
+        task.status.message.parts[0].text
+    )
+
+    final = await handler.handle(
+        _context(
+            "Lower the guaranteed throughput target to 2Mbps during the outage windows "
+            "08:00-10:00 and 15:00-18:00.",
+            task=task,
+            task_id=task.id,
+            context_id=task.context_id,
+        )
+    )
+    assert final.modify_prompt is not None
+    assert "{08:00-10:00,2Mbps}, {15:00-18:00,2Mbps}" in final.modify_prompt

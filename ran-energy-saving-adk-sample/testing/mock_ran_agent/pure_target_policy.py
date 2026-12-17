@@ -97,6 +97,9 @@ class PureNegotiationState:
     #: unanswered repeat is identical instead of a new invented question.
     field: str = ""
     question_text: str = ""
+    #: Canonical target the last question echoed. A rate-only answer ("lower to 5Mbps during
+    #: the outage") names no window, so it lowers these windows instead of the full day.
+    current_target: str | None = None
 
 
 class PureTargetPolicy(Protocol):
