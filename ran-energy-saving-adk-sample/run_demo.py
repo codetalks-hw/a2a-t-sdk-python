@@ -344,11 +344,12 @@ def _trace_url(ui_port: int) -> str:
     return f"http://127.0.0.1:{ui_port}"
 
 
-#: Prefixes/exact keys of the OTel/Langfuse configuration the SDK reads from the *process*
-#: environment. Children inherit os.environ, so keys selected by ``--env-file`` must be exported
-#: here or the server-side exporter never starts.
+#: Prefixes/exact keys of the OTel/LangSmith/Langfuse configuration the SDK reads from the
+#: *process* environment. Children inherit os.environ, so keys selected by ``--env-file`` must
+#: be exported here or the server-side exporter never starts.
 _OBSERVABILITY_ENV_PREFIXES: Final[tuple[str, ...]] = (
     "OTEL_",
+    "LANGSMITH_",
     "LANGFUSE_",
     "A2AT_OBSERVABILITY_",
     "A2AT_TRACE_",

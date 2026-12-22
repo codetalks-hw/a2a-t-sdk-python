@@ -55,6 +55,12 @@ from shared.config import (
     LANGFUSE_PUBLIC_KEY_ENV_KEY,
     LANGFUSE_SECRET_KEY_ENV_KEY,
     LANGFUSE_UI_BASE_URL_ENV_KEY,
+    LANGSMITH_AGENT_ENVIRONMENT_ENV_KEY,
+    LANGSMITH_AGENT_ID_ENV_KEY,
+    LANGSMITH_API_KEY_ENV_KEY,
+    LANGSMITH_ENDPOINT_ENV_KEY,
+    LANGSMITH_PROJECT_ENV_KEY,
+    LANGSMITH_WORKSPACE_ID_ENV_KEY,
     LLM_MAX_ATTEMPTS_ENV_KEY,
     LLM_TIMEOUT_ENV_KEY,
     LONG_TASK_TRACKING_ENV_KEY,
@@ -73,6 +79,7 @@ from shared.config import (
     TASK_DB_ENV_KEY,
     TASK_POLL_INTERVAL_ENV_KEY,
     TRACE_DIR_ENV_KEY,
+    TRACE_BACKEND_ENV_KEY,
     TRACE_TOKEN_ENV_KEY,
     TRACE_URL_ENV_KEY,
     WEBHOOK_AUTH_CREDENTIALS_ENV_KEY,
@@ -129,6 +136,13 @@ _ENV_KEYS = (
     LANGFUSE_PUBLIC_KEY_ENV_KEY,
     LANGFUSE_SECRET_KEY_ENV_KEY,
     LANGFUSE_UI_BASE_URL_ENV_KEY,
+    LANGSMITH_AGENT_ENVIRONMENT_ENV_KEY,
+    LANGSMITH_AGENT_ID_ENV_KEY,
+    LANGSMITH_API_KEY_ENV_KEY,
+    LANGSMITH_ENDPOINT_ENV_KEY,
+    LANGSMITH_PROJECT_ENV_KEY,
+    LANGSMITH_WORKSPACE_ID_ENV_KEY,
+    TRACE_BACKEND_ENV_KEY,
     RUNS_DIR_ENV_KEY,
     PURE_MESSAGE_MODE_ENV_KEY,
     CA_BUNDLE_ENV_KEY,
@@ -1223,6 +1237,64 @@ def test_trace_source_defaults_to_local(tmp_path: Path) -> None:
     assert config.trace_source == "local"
     assert config.sdk_otlp_endpoint == ""
     assert config.sdk_otlp_protocol == "http/protobuf"
+
+
+def test_trace_backend_defaults_to_langsmith_and_keeps_langfuse_selectable(
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("", encoding="utf-8")
+
+    config = load_config(env_path=env_file)
+    assert config.trace_backend == "langsmith"
+    assert config.langsmith_api_key == ""
+    assert config.langsmith_endpoint == "https://api.smith.langchain.com"
+    assert config.langsmith_project == "default"
+
+    env_file.write_text(f"{TRACE_BACKEND_ENV_KEY}=langfuse\n", encoding="utf-8")
+    assert load_config(env_path=env_file).trace_backend == "langfuse"
+
+
+def test_langsmith_config_resolves_agent_addressing(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                f"{LANGSMITH_API_KEY_ENV_KEY}=lsv2-test",
+                f"{LANGSMITH_ENDPOINT_ENV_KEY}=https://ls.internal/",
+                f"{LANGSMITH_WORKSPACE_ID_ENV_KEY}=ws-1",
+                f"{LANGSMITH_AGENT_ID_ENV_KEY}=default",
+                f"{LANGSMITH_AGENT_ENVIRONMENT_ENV_KEY}=PRODUCTION",
+                f"{LANGSMITH_PROJECT_ENV_KEY}=default",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_config(env_path=env_file)
+
+    assert config.langsmith_api_key == "lsv2-test"
+    assert config.langsmith_endpoint == "https://ls.internal"
+    assert config.langsmith_workspace_id == "ws-1"
+    assert config.langsmith_agent_id == "default"
+    assert config.langsmith_agent_environment == "production"
+    assert config.langsmith_project == "default"
+
+
+def test_langsmith_agent_addressing_requires_both_fields(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{LANGSMITH_AGENT_ID_ENV_KEY}=default\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=LANGSMITH_AGENT_ENVIRONMENT_ENV_KEY):
+        load_config(env_path=env_file)
+
+
+def test_an_unsupported_trace_backend_fails_loudly(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{TRACE_BACKEND_ENV_KEY}=jaeger\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=TRACE_BACKEND_ENV_KEY):
+        load_config(env_path=env_file)
 
 
 def test_trace_source_both_reads_the_explicit_endpoint(tmp_path: Path) -> None:

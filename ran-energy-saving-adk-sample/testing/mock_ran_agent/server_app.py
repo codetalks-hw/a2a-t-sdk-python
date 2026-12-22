@@ -413,7 +413,15 @@ def build_rest_app(
         # ``both`` mode only: the SDK decorator emits the server-side protocol spans. The sample
         # TracePropagationMiddleware below stays, so the bridge span still carries the run id.
         from a2a_t.observability import A2ATRequestHandlerDecorator
+        from a2a_t.observability.setup import ensure_otel_configured
 
+        # Configure the SDK provider before the first request: the middleware starts the bridge
+        # span before the request handler's lazy setup runs, and a no-op bridge span would
+        # detach the first request's SDK spans from the client trace.
+        try:
+            ensure_otel_configured(config=observability_config)
+        except Exception:  # noqa: BLE001 - tracing must not break the server
+            _LOGGER.debug("SDK OTel eager configuration failed", exc_info=True)
         request_handler = A2ATRequestHandlerDecorator(
             request_handler,
             config=observability_config,

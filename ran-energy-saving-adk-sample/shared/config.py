@@ -185,6 +185,21 @@ TRACE_DIR_ENV_KEY = "A2AT_SAMPLE_TRACE_DIR"
 #: Recovery window for a run left ``running`` by a dead process; an older snapshot is not resumed.
 TASK_RETENTION_DAYS_ENV_KEY = "A2AT_SAMPLE_TASK_RETENTION_DAYS"
 
+#: Trace export backend: ``langsmith`` (default) or the legacy ``langfuse``.
+TRACE_BACKEND_ENV_KEY = "A2AT_SAMPLE_TRACE_BACKEND"
+TRACE_BACKEND_LANGSMITH = "langsmith"
+TRACE_BACKEND_LANGFUSE = "langfuse"
+SUPPORTED_TRACE_BACKENDS = (TRACE_BACKEND_LANGSMITH, TRACE_BACKEND_LANGFUSE)
+DEFAULT_TRACE_BACKEND = TRACE_BACKEND_LANGSMITH
+
+#: LangSmith observability of the SDK spans (see :mod:`shared.sdk_observability`).
+LANGSMITH_API_KEY_ENV_KEY = "LANGSMITH_API_KEY"
+LANGSMITH_ENDPOINT_ENV_KEY = "LANGSMITH_ENDPOINT"
+LANGSMITH_WORKSPACE_ID_ENV_KEY = "LANGSMITH_WORKSPACE_ID"
+LANGSMITH_AGENT_ID_ENV_KEY = "LANGSMITH_AGENT_ID"
+LANGSMITH_AGENT_ENVIRONMENT_ENV_KEY = "LANGSMITH_AGENT_ENVIRONMENT"
+LANGSMITH_PROJECT_ENV_KEY = "LANGSMITH_PROJECT"
+
 #: Langfuse observability of the client run (see :mod:`shared.langfuse_tracing`).
 LANGFUSE_PUBLIC_KEY_ENV_KEY = "LANGFUSE_PUBLIC_KEY"
 LANGFUSE_SECRET_KEY_ENV_KEY = "LANGFUSE_SECRET_KEY"
@@ -331,6 +346,10 @@ SUPPORTED_ADK_OUTPUT_SCHEMA_WITH_TOOLS = (
     ADK_OUTPUT_SCHEMA_WITH_TOOLS_FALSE,
 )
 DEFAULT_ADK_OUTPUT_SCHEMA_WITH_TOOLS = ADK_OUTPUT_SCHEMA_WITH_TOOLS_AUTO
+
+#: LangSmith endpoint and defaults of the SDK observability export.
+DEFAULT_LANGSMITH_ENDPOINT = "https://api.smith.langchain.com"
+DEFAULT_LANGSMITH_PROJECT = "default"
 
 #: Langfuse Cloud endpoint and environment label of the client observability export.
 DEFAULT_LANGFUSE_BASE_URL = "https://us.cloud.langfuse.com"
@@ -753,6 +772,7 @@ class SampleConfig:
     intent_mode: str = INTENT_MODE_PROCESSED
     decision_instruction_mode: str = DEFAULT_DECISION_INSTRUCTION_MODE
     trace_span_level: str = DEFAULT_TRACE_SPAN_LEVEL
+    trace_backend: str = DEFAULT_TRACE_BACKEND
     trace_source: str = TRACE_SOURCE_LOCAL
     sdk_otlp_endpoint: str = ""
     sdk_otlp_protocol: str = DEFAULT_SDK_OTLP_PROTOCOL
@@ -804,6 +824,12 @@ class SampleConfig:
     planner_api_key: str = ""
     planner_timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS
     planner_max_steps: int = DEFAULT_PLANNER_MAX_STEPS
+    langsmith_api_key: str = ""
+    langsmith_endpoint: str = DEFAULT_LANGSMITH_ENDPOINT
+    langsmith_workspace_id: str = ""
+    langsmith_agent_id: str = ""
+    langsmith_agent_environment: str = ""
+    langsmith_project: str = DEFAULT_LANGSMITH_PROJECT
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_base_url: str = DEFAULT_LANGFUSE_BASE_URL
@@ -884,6 +910,25 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
         values, TRACE_SPAN_LEVEL_ENV_KEY, DEFAULT_TRACE_SPAN_LEVEL, SUPPORTED_TRACE_SPAN_LEVELS, lower=True
     )
 
+    trace_backend = _env_choice(
+        values, TRACE_BACKEND_ENV_KEY, DEFAULT_TRACE_BACKEND, SUPPORTED_TRACE_BACKENDS, lower=True
+    )
+
+    langsmith_agent_id = _env_value(values, LANGSMITH_AGENT_ID_ENV_KEY, "").strip()
+    langsmith_agent_environment = (
+        _env_value(values, LANGSMITH_AGENT_ENVIRONMENT_ENV_KEY, "").strip().lower()
+    )
+    if bool(langsmith_agent_id) != bool(langsmith_agent_environment):
+        missing = (
+            LANGSMITH_AGENT_ENVIRONMENT_ENV_KEY
+            if langsmith_agent_id
+            else LANGSMITH_AGENT_ID_ENV_KEY
+        )
+        raise ValueError(
+            f"LangSmith agent addressing needs both {LANGSMITH_AGENT_ID_ENV_KEY} and "
+            f"{LANGSMITH_AGENT_ENVIRONMENT_ENV_KEY}; missing {missing}"
+        )
+
     trace_source = _env_choice(
         values, TRACE_SOURCE_ENV_KEY, TRACE_SOURCE_LOCAL, TRACE_SOURCES, lower=True
     )
@@ -956,6 +1001,7 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
         intent_mode=intent_mode,
         decision_instruction_mode=decision_instruction_mode,
         trace_span_level=trace_span_level,
+        trace_backend=trace_backend,
         trace_source=trace_source,
         sdk_otlp_endpoint=sdk_otlp_endpoint,
         sdk_otlp_protocol=sdk_otlp_protocol,
@@ -1009,6 +1055,16 @@ def load_config(*, env_path: Path | None = None) -> SampleConfig:
         planner_api_key=_env_value(values, PLANNER_API_KEY_ENV_KEY, adk_model_api_key),
         planner_timeout_seconds=_positive_seconds(values, PLANNER_TIMEOUT_ENV_KEY, DEFAULT_LLM_TIMEOUT_SECONDS),
         planner_max_steps=_positive_int(values, PLANNER_MAX_STEPS_ENV_KEY, DEFAULT_PLANNER_MAX_STEPS),
+        langsmith_api_key=_langfuse_key(values, LANGSMITH_API_KEY_ENV_KEY),
+        langsmith_endpoint=_env_value(
+            values, LANGSMITH_ENDPOINT_ENV_KEY, DEFAULT_LANGSMITH_ENDPOINT
+        ).rstrip("/"),
+        langsmith_workspace_id=_env_value(values, LANGSMITH_WORKSPACE_ID_ENV_KEY, "").strip(),
+        langsmith_agent_id=langsmith_agent_id,
+        langsmith_agent_environment=langsmith_agent_environment,
+        langsmith_project=_env_value(
+            values, LANGSMITH_PROJECT_ENV_KEY, DEFAULT_LANGSMITH_PROJECT
+        ).strip(),
         langfuse_public_key=_langfuse_key(values, LANGFUSE_PUBLIC_KEY_ENV_KEY),
         langfuse_secret_key=_langfuse_key(values, LANGFUSE_SECRET_KEY_ENV_KEY),
         langfuse_base_url=_env_value(values, LANGFUSE_BASE_URL_ENV_KEY, DEFAULT_LANGFUSE_BASE_URL).rstrip("/"),
