@@ -269,6 +269,37 @@ def test_compare_task_t_accepts_a_carrier_frequency_prefix() -> None:
     assert compare_task_t(expected, actual) == []
 
 
+def test_compare_task_t_normalizes_aggressiveness_label_and_mode_synonyms() -> None:
+    """The slot schema keeps the input wording verbatim; the tester owns mode normalization."""
+    expected = CASES[40]["expect"]["protocols"]["a2a-t"]["task_t"]
+    actual = expected.replace(
+        "Energy saving aggressiveness: Conservative",
+        "Energy saving aggressiveness: conservative energy-saving mode",
+    )
+    assert compare_task_t(expected, actual) == []
+
+
+def test_compare_task_t_accepts_an_aggressiveness_phrase_without_the_label() -> None:
+    expected = CASES[40]["expect"]["protocols"]["a2a-t"]["task_t"]
+    actual = expected.replace(
+        "Energy saving aggressiveness: Conservative",
+        "conservative energy-saving mode",
+    )
+    assert compare_task_t(expected, actual) == []
+
+
+def test_compare_task_t_normalizes_the_aggressiveness_input_phrase() -> None:
+    expected = CASES[7]["expect"]["protocols"]["a2a-t"]["task_t"]
+    actual = expected.replace("Apply high GS", "apply high GS")
+    assert compare_task_t(expected, actual) == []
+
+
+def test_compare_task_t_reports_a_conflicting_aggressiveness_mode() -> None:
+    expected = CASES[40]["expect"]["protocols"]["a2a-t"]["task_t"]
+    actual = expected.replace("Conservative", "Aggressive")
+    assert [diff.path for diff in compare_task_t(expected, actual)] == ["task_t.Task Target"]
+
+
 def test_flatten_task_t_lists_one_row_per_section() -> None:
     expected = CASES[1]["expect"]["protocols"]["a2a-t"]["task_t"]
     rows = flatten_task_t(expected, expected)

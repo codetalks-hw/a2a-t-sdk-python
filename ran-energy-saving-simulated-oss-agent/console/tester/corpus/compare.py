@@ -1120,6 +1120,15 @@ def _normalize_section(section: str, value: str) -> str:
         text = re.sub(
             r"^(?:energy consumption goal|goal|target)\s*:\s*", "", text, flags=re.IGNORECASE
         )
+        # The slot schema keeps the input's aggressiveness wording verbatim; normalize the label
+        # and known mode synonyms the same way the intent comparison does.
+        label = _AGGRESSIVENESS_LABEL_RE.match(text)
+        mode_text = text[label.end() :] if label is not None else text
+        lowered = mode_text.lower()
+        if label is not None or any(keyword in lowered for keyword in _AGGRESSIVENESS_MODE_KEYWORDS):
+            normalized_mode = _normalize_mode(mode_text)
+            if normalized_mode in {"Aggressive", "Conservative"}:
+                return normalized_mode
         # The section is a single goal phrase; its label casing is not a business difference.
         text = text.lower()
     return text
@@ -1127,6 +1136,24 @@ def _normalize_section(section: str, value: str) -> str:
 
 def _clean_text(value: str) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+#: Optional label a Task Target may carry before an aggressiveness mode phrase.
+_AGGRESSIVENESS_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:energy[\s-]saving\s+aggressiveness|energy[\s-]saving\s+mode|aggressiveness)\s*:\s*",
+    re.IGNORECASE,
+)
+
+#: Mode synonyms accepted for a qualitative energy-saving aggressiveness Task Target.
+_AGGRESSIVENESS_MODE_KEYWORDS: Final[tuple[str, ...]] = (
+    "aggressive",
+    "conservative",
+    "maximize energy",
+    "maximize user",
+    "maximize kpi",
+    "kpi assurance",
+    "high gs",
+)
 
 
 def _normalize_intent_value(key: str, value: object) -> object:
