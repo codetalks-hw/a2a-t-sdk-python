@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import replace
@@ -153,6 +154,60 @@ def test_offline_sdk_env_carries_the_configured_fail_fast_policy(offline_config:
     assert values["A2AT_LLM_PROVIDER"] == "scripted_traced"
     assert values["A2AT_LLM_TIMEOUT_SECONDS"] == "12.5"
     assert values["A2AT_LLM_MAX_ATTEMPTS"] == "2"
+
+
+def _sdk_env_values(config: SampleConfig, source: Path) -> dict[str, str | None]:
+    """Build one per-run SDK ``.env`` and return its parsed values after cleanup."""
+    sdk_env = prepare_client_sdk_env(config, source)
+    try:
+        return dict(dotenv_values(sdk_env.path))
+    finally:
+        shutil.rmtree(sdk_env.directory)
+
+
+def test_sdk_env_defaults_slot_extraction_reasoning_effort_to_none(
+    offline_config: SampleConfig, tmp_path: Path
+) -> None:
+    """The sample opts into the cheap slot-extraction call when nothing else is configured."""
+    values = _sdk_env_values(offline_config, tmp_path / "missing.env")
+
+    assert values["A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT"] == "none"
+
+
+def test_sdk_env_keeps_a_configured_slot_extraction_reasoning_effort(
+    offline_config: SampleConfig, tmp_path: Path
+) -> None:
+    source = tmp_path / ".env"
+    source.write_text("A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT=low\n", encoding="utf-8")
+
+    values = _sdk_env_values(offline_config, source)
+
+    assert values["A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT"] == "low"
+
+
+def test_sdk_env_fills_a_blank_slot_extraction_reasoning_effort_with_none(
+    offline_config: SampleConfig, tmp_path: Path
+) -> None:
+    source = tmp_path / ".env"
+    source.write_text("A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT=\n", encoding="utf-8")
+
+    values = _sdk_env_values(offline_config, source)
+
+    assert values["A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT"] == "none"
+
+
+def test_sdk_env_lets_a_shell_slot_extraction_reasoning_effort_override_the_source(
+    offline_config: SampleConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / ".env"
+    source.write_text("A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT=low\n", encoding="utf-8")
+    monkeypatch.setenv("A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT", "minimal")
+
+    values = _sdk_env_values(offline_config, source)
+
+    assert values["A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT"] == "minimal"
 
 
 async def test_runtime_http_client_uses_the_configured_http_budget(

@@ -774,9 +774,10 @@ class ScriptedLLMClient:
         json_schema: dict[str, Any],
         temperature: float | None = None,
         max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
     ) -> LLMResponse:
         """Return the canned response routed by the output schema and scenario marker."""
-        del temperature, max_tokens
+        del temperature, max_tokens, reasoning_effort
         user_content = _first_user_content(messages)
         stage = route_structured_call(messages, json_schema, language=self.language)
         self.calls.append(stage)

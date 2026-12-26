@@ -266,6 +266,51 @@ def test_traced_scripted_client_captures_an_error_and_reraises(
     assert detail["request"]["messages"][0]["content"] == "unroutable"
 
 
+def test_traced_scripted_client_forwards_reasoning_effort_to_the_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    english_language: None,
+    spans: list[dict[str, object]],
+) -> None:
+    """The SDK per-call override reaches the wrapped provider and the trace detail."""
+    del english_language
+    captured: dict[str, Any] = {}
+    original = ScriptedLLMClient.structured
+
+    def spy(self: ScriptedLLMClient, **kwargs: Any) -> LLMResponse:
+        captured.update(kwargs)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(ScriptedLLMClient, "structured", spy)
+    client = TracedScriptedClient(_client_config())
+
+    with trace_scope(run_id="run-1", role="client"), trace_stage("task_t_slot_extraction"):
+        client.structured(
+            messages=_valid_messages(),
+            json_schema=_VALIDATION_SCHEMA,
+            reasoning_effort="none",
+        )
+
+    assert captured["reasoning_effort"] == "none"
+    detail = spans[0]["detail"]
+    assert isinstance(detail, dict)
+    assert detail["request"]["reasoningEffort"] == "none"
+
+
+def test_traced_scripted_client_records_an_unset_reasoning_effort_as_none(
+    english_language: None,
+    spans: list[dict[str, object]],
+) -> None:
+    del english_language
+    client = TracedScriptedClient(_client_config())
+
+    with trace_scope(run_id="run-1", role="client"), trace_stage("task_t_slot_extraction"):
+        client.structured(messages=_valid_messages(), json_schema=_VALIDATION_SCHEMA)
+
+    detail = spans[0]["detail"]
+    assert isinstance(detail, dict)
+    assert detail["request"]["reasoningEffort"] is None
+
+
 def test_traced_openai_client_disables_http_retries() -> None:
     client = TracedOpenAIClient(_client_config("test-model"))
 
@@ -315,6 +360,85 @@ def test_traced_openai_client_captures_raw_content_and_usage(
     assert response_detail["parsed"] == {"semantic_verdict": True, "ok": 1}
     assert response_detail["responseId"] == "resp-1"
     assert response_detail["finishReason"] == "stop"
+
+
+def test_traced_openai_client_forwards_reasoning_effort_in_the_payload(
+    monkeypatch: pytest.MonkeyPatch,
+    spans: list[dict[str, object]],
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def create(**kwargs: Any) -> SimpleNamespace:
+        captured.update(kwargs)
+        return _openai_response('{"semantic_verdict": true, "ok": 1}')
+
+    fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    client = TracedOpenAIClient(_client_config("test-model"))
+    monkeypatch.setattr(client, "_get_client", lambda: fake)
+
+    with trace_scope(run_id="run-1", role="client"), trace_stage("task_t_slot_extraction"):
+        client.structured(
+            messages=_valid_messages(),
+            json_schema=_VALIDATION_SCHEMA,
+            reasoning_effort="none",
+        )
+
+    assert captured["reasoning_effort"] == "none"
+    detail = spans[0]["detail"]
+    assert isinstance(detail, dict)
+    assert detail["request"]["reasoningEffort"] == "none"
+
+
+def test_traced_openai_client_omits_an_unset_reasoning_effort_from_the_payload(
+    monkeypatch: pytest.MonkeyPatch,
+    spans: list[dict[str, object]],
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def create(**kwargs: Any) -> SimpleNamespace:
+        captured.update(kwargs)
+        return _openai_response('{"semantic_verdict": true, "ok": 1}')
+
+    fake = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    client = TracedOpenAIClient(_client_config("test-model"))
+    monkeypatch.setattr(client, "_get_client", lambda: fake)
+
+    with trace_scope(run_id="run-1", role="client"), trace_stage("task_t_slot_extraction"):
+        client.structured(messages=_valid_messages(), json_schema=_VALIDATION_SCHEMA)
+
+    assert "reasoning_effort" not in captured
+    detail = spans[0]["detail"]
+    assert isinstance(detail, dict)
+    assert detail["request"]["reasoningEffort"] is None
+
+
+def test_traced_openai_client_does_not_pass_reasoning_effort_when_unset(
+    monkeypatch: pytest.MonkeyPatch,
+    spans: list[dict[str, object]],
+) -> None:
+    """A legacy inner ``structured`` without the new kwarg must keep working by default."""
+    del spans
+    called: list[str] = []
+
+    def legacy_structured(
+        self: OpenAIClient,
+        *,
+        messages: list[dict[str, str]],
+        json_schema: dict[str, Any],
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> LLMResponse:
+        del self, messages, json_schema, temperature, max_tokens
+        called.append("called")
+        return LLMResponse(content="{}", model="test-model", usage={}, metadata={})
+
+    monkeypatch.setattr(OpenAIClient, "structured", legacy_structured)
+    client = TracedOpenAIClient(_client_config("test-model"))
+
+    with trace_scope(run_id="run-1", role="client"), trace_stage("task_t_slot_extraction"):
+        client.structured(messages=_valid_messages(), json_schema=_VALIDATION_SCHEMA)
+
+    assert called == ["called"]
 
 
 def test_traced_openai_client_accepts_a_fenced_json_object(

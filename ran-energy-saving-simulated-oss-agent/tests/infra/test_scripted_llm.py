@@ -437,6 +437,36 @@ def test_information_client_extraction_succeeds_and_server_maps_to_information(
     assert negotiation_kind_for_errors(errors) is NegotiationKind.INFORMATION
 
 
+def test_the_per_run_sdk_env_disables_slot_extraction_reasoning_offline(
+    offline_config: SampleConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The sample default reaches the SDK slot-extraction call through the traced provider."""
+    from infra.tracing.trace import set_global_sink, trace_stage
+
+    spans: list[dict[str, object]] = []
+    set_global_sink(spans.append)
+    try:
+        register_scripted_provider()
+        monkeypatch.setenv("A2AT_LANGUAGE", offline_config.language)
+        client = A2ATClient(env_path=prepare_sdk_env_path(offline_config))
+        request = SCENARIOS["night"].user_request["en-US"]
+        with trace_stage("task_t_slot_extraction"):
+            client.generate_task_prompt_from_text(request, TASK_TEMPLATE_URI)
+    finally:
+        set_global_sink(None)
+
+    extraction = [
+        span
+        for span in spans
+        if span.get("kind") == "llm" and span.get("stage") == "task_t_slot_extraction"
+    ]
+    assert extraction
+    detail = extraction[0]["detail"]
+    assert isinstance(detail, dict)
+    assert detail["request"]["reasoningEffort"] == "none"
+
+
 def test_the_planned_outage_modify_keeps_the_site_list_in_the_task_context(
     offline_config: SampleConfig,
     monkeypatch: pytest.MonkeyPatch,

@@ -18,6 +18,10 @@ retry a slow call for minutes would therefore surface as a transport timeout
 (120s by default, raised for slower endpoints); ``A2AT_LLM_MAX_ATTEMPTS`` is the SDK's
 protocol-level retry budget, while ``TracedOpenAIClient`` disables the OpenAI client's own
 transport retries so this budget stays predictable.
+
+Slot extraction is the one call that opts into a per-call reasoning override: the sample writes
+``A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT=none`` unless the source file or shell provides a
+non-blank value. The SDK itself keeps the default unset, so the sample owns this opt-in.
 """
 
 from __future__ import annotations
@@ -36,6 +40,12 @@ from infra.traced_llm import register_traced_providers, sdk_provider_name
 
 #: Prefix of the temporary SDK ``.env`` directories.
 DEFAULT_ENV_PREFIX: Final[str] = "a2at-ran-sdk-env-"
+
+#: SDK key selecting the per-call reasoning effort of the slot extraction call.
+SLOT_EXTRACTION_REASONING_EFFORT_KEY: Final[str] = "A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT"
+
+#: Sample default for slot extraction: no hidden reasoning, so the visible JSON stays small.
+DEFAULT_SLOT_EXTRACTION_REASONING_EFFORT: Final[str] = "none"
 
 
 @dataclass(frozen=True)
@@ -138,6 +148,8 @@ def prepare_sdk_env(
             "A2AT_LLM_MAX_ATTEMPTS": str(config.llm_max_attempts),
         }
     )
+    if not values.get(SLOT_EXTRACTION_REASONING_EFFORT_KEY, "").strip():
+        values[SLOT_EXTRACTION_REASONING_EFFORT_KEY] = DEFAULT_SLOT_EXTRACTION_REASONING_EFFORT
     # Deterministic packaged baseline: the SDK bundle is the only prompt source. Do not inherit a
     # stale local_file/root from the source .env or the shell.
     values["A2AT_PROMPT_SOURCE_TYPE"] = "packaged"
@@ -151,4 +163,10 @@ def prepare_sdk_env(
     return SdkEnvFile(path=target, directory=temp_dir)
 
 
-__all__ = ["DEFAULT_ENV_PREFIX", "SdkEnvFile", "prepare_sdk_env"]
+__all__ = [
+    "DEFAULT_ENV_PREFIX",
+    "DEFAULT_SLOT_EXTRACTION_REASONING_EFFORT",
+    "SLOT_EXTRACTION_REASONING_EFFORT_KEY",
+    "SdkEnvFile",
+    "prepare_sdk_env",
+]
