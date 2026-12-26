@@ -10,10 +10,12 @@ readme = "AGENTS.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
-    # The SDK is consumed from the upstream dev branch. This project does not commit uv.lock;
-    # pin the SDK to a commit or tag for reproducible builds. A local working-tree override is
-    # documented in AGENTS.md.
-    "a2a-t-sdk @ git+https://github.com/project-openan/a2a-t-sdk-python@dev",
+    # The SDK is normally consumed from the upstream dev branch. This project does not commit
+    # uv.lock; pin the SDK to a commit or tag for reproducible builds. A local working-tree
+    # override is documented in AGENTS.md.
+    # Temporary: the slot extraction scheme A changes live on the codetalks-hw fork branch until
+    # upstream PR #151 (project-openan/a2a-t-sdk-python#151) merges into dev.
+    "a2a-t-sdk @ git+https://github.com/codetalks-hw/a2a-t-sdk-python@feat/slot-extraction-scheme-a",
     "a2a-sdk>=1.1.0,<2",
     "google-adk[a2a]>=2.12,<3",
     "litellm>=1.84,<2",
