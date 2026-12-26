@@ -101,7 +101,7 @@ expect:
           - Intent goal achievement status
         - Detailed information about the intent execution result, including:
           - Energy saving gain achievement status, current energy saving gain goal, actual energy saving gain percentage, target adjustment suggestions
-          - Rate goal achievement status, current rate goal, actual rate
+          - Rate goal achievement status, current rate goal, actual rate, target adjustment suggestions
       negotiation:
         expected: true
         expected_rounds: 1
