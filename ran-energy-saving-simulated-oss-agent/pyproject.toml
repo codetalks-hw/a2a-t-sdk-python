@@ -103,6 +103,10 @@ line-length = 120
 target-version = "py312"
 extend-exclude = ["console/tester/langfuse_export", "tests/console/tester/langfuse_export"]
 
+[tool.ty.src]
+# The test suite predates ty and carries legacy diagnostics; check product code only.
+exclude = ["tests"]
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W"]
 # The sample predates this standalone project and keeps its existing import grouping;
