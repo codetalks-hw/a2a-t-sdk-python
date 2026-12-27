@@ -410,6 +410,9 @@ class EvalBatchManager:
             # A queued rerun has not started; removing it leaves the previous result intact.
             batch.rerun_queue.remove(index)
             item.cancel_requested = False
+            if batch.rerun_wakeup is not None:
+                # Let idle workers notice the queue emptied and release the rerun lane.
+                batch.rerun_wakeup.set()
             self._persist(batch)
             return {"cancelled": True, "batchId": batch.batch_id, "index": index, "queued": True}
         if item.status not in {constants.CASE_PENDING, constants.CASE_RUNNING}:
@@ -636,34 +639,57 @@ class EvalBatchManager:
             batch.finished_at = None
             batch.error = None
         self._ensure_slots(batch)
-        if not batch.rerun_active:
-            batch.rerun_active = True
-            batch.rerun_task = asyncio.create_task(
-                self._run_rerun_queue(batch), name=f"tester-{batch_id}-rerun"
-            )
+        self._start_rerun_lane(batch)
+        if batch.rerun_wakeup is not None:
+            batch.rerun_wakeup.set()
         self._persist(batch)
         await asyncio.sleep(0)
         return self._snapshot(batch)
+
+    def _start_rerun_lane(self, batch: models._Batch) -> None:
+        """Start the rerun worker pool unless it is already running."""
+        if batch.rerun_active:
+            return
+        self._ensure_slots(batch)
+        batch.rerun_active = True
+        batch.rerun_wakeup = asyncio.Event()
+        batch.rerun_task = asyncio.create_task(
+            self._run_rerun_queue(batch), name=f"tester-{batch.batch_id}-rerun"
+        )
 
     async def _run_rerun_queue(self, batch: models._Batch) -> None:
         """Drain the rerun queue, sharing the main pass's slot pool and completion gate.
 
         A worker takes an item out of the queue only after it holds a slot, so a queued rerun
-        stays visible as queued while the main pass (or another rerun) occupies the pool.
+        stays visible as queued while the main pass (or another rerun) occupies the pool. Workers
+        stay parked while another rerun is still in flight, so a rerun queued after the first
+        one started still runs on a free slot instead of waiting for the first to finish.
         """
+        wakeup = batch.rerun_wakeup
+        assert wakeup is not None
+        inflight = 0
 
         async def worker() -> None:
+            nonlocal inflight
             while not batch.cancel_requested:
-                if not batch.rerun_queue:
+                while not batch.cancel_requested and not batch.rerun_queue:
+                    if inflight == 0:
+                        return
+                    wakeup.clear()
+                    if batch.rerun_queue or batch.cancel_requested:
+                        continue
+                    await wakeup.wait()
+                if batch.cancel_requested:
                     return
                 async with self._batch_slot(batch):
                     if batch.cancel_requested:
                         return
                     index = self._pop_rerun(batch)
                     if index is None:
-                        return
+                        continue
                     item = batch.items[index]
                     self._begin_rerun(batch, item)
+                    inflight += 1
                     batch.active_indices.append(index)
                     batch.current_index = index
                     batch.active_concurrency = min(
@@ -682,6 +708,10 @@ class EvalBatchManager:
                         batch.current_index = (
                             batch.active_indices[0] if batch.active_indices else None
                         )
+                        inflight -= 1
+                        if not batch.rerun_queue:
+                            # The last in-flight rerun finished; wake idle workers so they exit.
+                            wakeup.set()
 
         try:
             await asyncio.gather(
@@ -693,7 +723,12 @@ class EvalBatchManager:
         finally:
             batch.rerun_active = False
             batch.rerun_task = None
-            self._finish_batch_if_idle(batch)
+            batch.rerun_wakeup = None
+            if batch.rerun_queue and not batch.cancel_requested:
+                # A rerun arrived while the workers were exiting; drain it on a fresh lane.
+                self._start_rerun_lane(batch)
+            else:
+                self._finish_batch_if_idle(batch)
 
     def _pop_rerun(self, batch: models._Batch) -> int | None:
         """Return the next rerun index that was not cancelled, ``None`` when the queue is empty."""

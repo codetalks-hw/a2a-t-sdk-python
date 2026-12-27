@@ -275,6 +275,8 @@ class _Batch:
     rerun_pending: set[int] = field(default_factory=set)
     #: True while the rerun drainer owns work.
     rerun_active: bool = False
+    #: Wakes idle rerun workers when a new item is queued or the last in-flight rerun ends.
+    rerun_wakeup: asyncio.Event | None = field(default=None, repr=False)
     #: True while the main pass (the selected item list) is executing.
     main_active: bool = False
     #: Per-batch slot pool shared by the main pass and the rerun queue (size = concurrency).

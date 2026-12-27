@@ -1716,6 +1716,42 @@ async def test_a_queued_sdk_rerun_uses_the_client_pool_when_concurrent(
     assert seen == [True, True]
 
 
+async def test_reruns_clicked_one_by_one_run_at_the_batch_concurrency(
+    tmp_path: Path,
+) -> None:
+    """A second rerun queued while the first is in flight uses a free batch slot."""
+    runs = _GatedRuns()
+    manager = _manager(tmp_path, runs)
+    created = manager.create(
+        case_ids=[1, 2],
+        protocols=[PROTOCOL_A2A_T],
+        stop_after="final",
+        timeout_seconds=10,
+        concurrency=2,
+    )
+    batch_id = str(created["batchId"])
+    await manager.start(batch_id)
+    first_releaser = asyncio.create_task(
+        _release_all_until_finished(manager, runs, batch_id)
+    )
+    await _wait_status(manager, batch_id, "finished")
+    await first_releaser
+
+    runs.in_flight = 0
+    runs.max_in_flight = 0
+    await manager.rerun_item(batch_id, 0)
+    await _wait_item_status(manager, batch_id, 0, CASE_RUNNING)
+    await manager.rerun_item(batch_id, 1)
+    await _wait_in_flight(runs, 2, timeout=2.0)
+
+    assert runs.max_in_flight == 2
+
+    releaser = asyncio.create_task(_release_all_until_finished(manager, runs, batch_id))
+    finished = await _wait_status(manager, batch_id, "finished")
+    await releaser
+    assert [item["status"] for item in finished["items"]] == [CASE_PASSED, CASE_PASSED]
+
+
 def test_partial_status_counts_waiting_stages(tmp_path: Path) -> None:
     manager = _manager(tmp_path, _FakeRuns(_finish))
     created = manager.create(
