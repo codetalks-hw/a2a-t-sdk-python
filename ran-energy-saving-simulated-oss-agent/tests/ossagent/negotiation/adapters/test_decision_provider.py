@@ -38,7 +38,13 @@ from ossagent.negotiation.adapters import (
     sweep_stale_sessions,
 )
 from ossagent.a2a.a2at_client.protocol.pure_view import KIND_UNTAGGED, pure_proposal_view
-from data_model.models import DecisionBasis, NegotiationDecision, NegotiationProposeView
+from data_model.models import (
+    A2ATNegotiationDecision,
+    DecisionBasis,
+    NegotiationDecision,
+    NegotiationProposeView,
+    PureNegotiationDecision,
+)
 from data_model.run_constants import PROTOCOL_PURE
 
 from tests.support.adk_fake_model import (
@@ -1543,11 +1549,29 @@ async def test_a_thought_part_is_not_read_as_the_decision() -> None:
     assert decision.rationale == "the declared answer"
 
 
-def test_the_decision_agent_declares_the_negotiation_decision_schema() -> None:
-    """The response contract must not silently disappear from the agent definition."""
-    agent = build_decision_model(build_fake_model())
+def test_the_decision_agent_declares_the_protocol_output_schema() -> None:
+    """A2A-T omits the counter-only fields; standard A2A keeps them."""
+    a2a_t = build_decision_model(build_fake_model())
+    pure = build_decision_model(build_fake_model(), protocol=PROTOCOL_PURE)
 
-    assert agent.output_schema is NegotiationDecision
+    assert a2a_t.output_schema is A2ATNegotiationDecision
+    assert pure.output_schema is PureNegotiationDecision
+    assert NegotiationDecision is PureNegotiationDecision
+
+
+def test_the_a2a_t_decision_schema_omits_counter_only_fields() -> None:
+    """Exposing counter fields lets qwen emit them alongside action=accept."""
+    properties = A2ATNegotiationDecision.model_json_schema()["properties"]
+
+    assert "counter_proposal" not in properties
+    assert "counter_params" not in properties
+    assert {"action", "rationale", "filled_params", "confirmed_intent", "feasibility_summary"} <= set(
+        properties
+    )
+    assert "counter" not in properties["action"]["enum"]
+    assert {"counter_proposal", "counter_params"} <= set(
+        PureNegotiationDecision.model_json_schema()["properties"]
+    )
 
 
 async def test_the_model_request_carries_the_decision_schema() -> None:
@@ -1562,7 +1586,7 @@ async def test_the_model_request_carries_the_decision_schema() -> None:
     await provider.respond(_view(), _session())
 
     assert model.last_request is not None
-    assert model.last_request.config.response_schema is NegotiationDecision
+    assert model.last_request.config.response_schema is A2ATNegotiationDecision
 
 
 async def test_structure_answer_returns_none_on_a_model_error() -> None:

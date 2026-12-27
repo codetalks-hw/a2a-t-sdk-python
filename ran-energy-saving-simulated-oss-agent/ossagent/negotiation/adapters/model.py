@@ -6,8 +6,9 @@ point: no ``root_agent`` is exported, so ``adk run`` / ``adk web`` cannot load i
 
 The model comes from :func:`infra.model_factory.build_adk_model`, so it uses the configured
 OpenAI-compatible endpoint. ``output_schema`` asks ADK to request a JSON response conforming to
-:class:`data_model.models.NegotiationDecision`; the provider parses and validates the final text,
-because an OpenAI-compatible gateway may ignore ``response_format``.
+:class:`data_model.models.A2ATNegotiationDecision` on A2A-T (which omits the counter-only fields)
+or :class:`data_model.models.PureNegotiationDecision` on standard A2A; the provider parses and
+validates the final text, because an OpenAI-compatible gateway may ignore ``response_format``.
 
 The model deliberately has no network inventory: the server is the authority for region, site and
 cell names, so a client-side ``unknown_cell`` would be a judgment the client must not make.
@@ -20,7 +21,8 @@ from pathlib import Path
 from google.adk.agents import LlmAgent
 from google.adk.models.base_llm import BaseLlm
 from infra.model_factory import build_adk_model
-from data_model.models import NegotiationDecision
+from data_model.models import A2ATNegotiationDecision, PureNegotiationDecision
+from data_model.run_constants import PROTOCOL_A2A_T, PROTOCOL_PURE
 
 #: Name of the negotiation decision model call.
 DECISION_MODEL_NAME = "ran_energy_negotiation_decision"
@@ -32,12 +34,24 @@ INSTRUCTION_PATH = Path(__file__).resolve().parent / "prompts" / "negotiation_de
 DECISION_INSTRUCTION = INSTRUCTION_PATH.read_text(encoding="utf-8")
 
 
-def build_decision_model(model: BaseLlm | None = None) -> LlmAgent:
+def build_decision_model(
+    model: BaseLlm | None = None,
+    *,
+    protocol: str = PROTOCOL_A2A_T,
+) -> LlmAgent:
     """Build the model call that produces one negotiation decision.
 
     Args:
         model: Model to use; defaults to :func:`infra.model_factory.build_adk_model`.
+        protocol: Interaction protocol (``a2a-t`` or ``pure``). A2A-T uses
+            :class:`A2ATNegotiationDecision`, which does not expose ``counter_proposal`` and
+            ``counter_params``; standard A2A uses :class:`PureNegotiationDecision`.
     """
+    output_schema = (
+        PureNegotiationDecision
+        if protocol == PROTOCOL_PURE
+        else A2ATNegotiationDecision
+    )
     return LlmAgent(
         name=DECISION_MODEL_NAME,
         model=model if model is not None else build_adk_model(),
@@ -46,5 +60,5 @@ def build_decision_model(model: BaseLlm | None = None) -> LlmAgent:
             "(with the corrected target in the accept content), reject, or abort."
         ),
         instruction=DECISION_INSTRUCTION,
-        output_schema=NegotiationDecision,
+        output_schema=output_schema,
     )

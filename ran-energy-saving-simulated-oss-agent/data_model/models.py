@@ -1,7 +1,9 @@
 """Structured models exchanged between the sample's ADK agents and protocol layers.
 
-``NegotiationDecision`` is the decision model's ``output_schema``: the LLM only states an intent and
-its rationale, while the deterministic client flow turns that intent into protocol content. The
+``A2ATNegotiationDecision`` and ``PureNegotiationDecision`` are the decision model's protocol-specific
+``output_schema`` values: the LLM only states an intent and its rationale, while the deterministic
+client flow turns that intent into protocol content. ``NegotiationDecision`` is the common runtime
+decision type (the standard-A2A schema, which keeps the pure-only counter fields). The
 ``NegotiationProposeView`` is the read-only projection of an inbound server ``Propose`` handed to a
 decision provider, so providers never parse raw A2A-T metadata themselves.
 """
@@ -45,18 +47,13 @@ class DecisionBasis:
         )
 
 
-class NegotiationDecision(BaseModel):
-    """One client negotiation decision produced by an ADK agent or a manual provider.
+class _DecisionFields(BaseModel):
+    """Fields shared by the protocol decision schemas and the runtime decision.
 
     Attributes:
         action: Intent of the decision.
         rationale: Human-readable reason shown in the CLI, the Web UI, and the transcript.
         filled_params: Task-T parameters to fill on ``accept`` (missing-information negotiation).
-        counter_proposal: Natural-language revised answer on ``counter``. A2A-T has no counter
-            performative, so the flow converts this to an Accept (target/feasibility) or Reject
-            (information) before sending. Pure A2A renders it as free text.
-        counter_params: Sample-only ``{cellId, window, targetRate}`` plan accompanying a sample
-            ``counter`` decision. It is not an A2A-T wire field and is never sent to the vendor.
         confirmed_intent: On ``accept``, the task intent the client confirms, when the negotiation
             type requires one. Optional: a pure-A2A reply renders from ``filled_params`` and
             ``rationale``, so the transcript records ``null`` when the model omits it. A ``null``
@@ -68,10 +65,45 @@ class NegotiationDecision(BaseModel):
     action: NegotiationAction
     rationale: str
     filled_params: dict[str, object] | None = None
-    counter_proposal: str | None = None
-    counter_params: dict[str, object] | None = None
     confirmed_intent: str | None = None
     feasibility_summary: str | None = None
+
+
+class A2ATNegotiationDecision(_DecisionFields):
+    """Decision schema exposed to the A2A-T decision model.
+
+    A2A-T has no counter performative, so the schema omits ``counter_proposal`` and
+    ``counter_params``. Exposing them lets a model return ``action=accept`` together with counter
+    fields, a self-contradictory decision the client then rejects and retries.
+
+    Attributes:
+        action: Intent of the decision on the A2A-T reply channel.
+    """
+
+    action: Literal["accept", "reject", "abort"]
+
+
+class PureNegotiationDecision(_DecisionFields):
+    """Decision schema exposed to the standard-A2A decision model.
+
+    Standard A2A has a free-text reply channel, so a revised plan is a ``counter`` carrying
+    ``counter_proposal`` and optional ``counter_params``. An A2A-T decision is never validated
+    against this schema by the model; the flow still uses it as the common runtime decision type.
+
+    Attributes:
+        counter_proposal: Natural-language revised answer on ``counter``.
+        counter_params: Sample-only ``{cellId, window, targetRate}`` plan accompanying a sample
+            ``counter`` decision. It is not an A2A-T wire field and is never sent to the vendor.
+    """
+
+    counter_proposal: str | None = None
+    counter_params: dict[str, object] | None = None
+
+
+#: Runtime decision type returned by every decision provider and consumed by the flows. It is
+#: the standard-A2A schema (the superset): A2A-T model output is parsed into it too, while the
+#: flows never read the counter fields of an A2A-T decision.
+NegotiationDecision = PureNegotiationDecision
 
 
 #: Decision fields that only an ``accept`` or ``counter`` may carry. A terminal refusal that still

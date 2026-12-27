@@ -52,7 +52,7 @@ async def build_ossagent_runtime(
 
     def decision_model_factory(model: Any) -> Any:
         """Build the decision agent; the basis and policy are stated in the prompt."""
-        return build_decision_model(model)
+        return build_decision_model(model, protocol=protocol)
 
     if protocol == PROTOCOL_PURE:
         from ossagent.negotiation.adapters.pure_confirmation import PureConfirmationAnswer
