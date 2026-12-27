@@ -35,7 +35,7 @@ def test_the_committed_asset_loads() -> None:
     assert principles.version
     assert principles.text.strip()
     assert principles.sha256 == hashlib.sha256(principles.text.encode("utf-8")).hexdigest()
-    assert principles.version == "2026-12-22.1"
+    assert principles.version == "2026-12-27.1"
 
 
 def test_a_named_feasibility_alternative_outranks_the_concession_ladder() -> None:
@@ -74,12 +74,41 @@ def test_tied_highest_segments_step_down_together() -> None:
     assert "leave a segment already below it unchanged" in text
 
 
+def test_a_repeated_objection_steps_down_from_the_previous_answer() -> None:
+    """R3 repeated 5/5 because the model re-derived the first step from the original request."""
+    text = " ".join(load_principles().text.split())
+
+    assert "For every later concession, the previous answer of this negotiation is the starting point" in text
+    assert "never recompute the first step from the original request" in text
+    assert "For a repeated objection, the previous answer is the current target" in text
+    assert "strictly lower than" in text
+    assert "If the computed target equals the previous answer, it is not a step" in text
+    assert "Restating the previous target" in text
+
+
+def test_every_segment_tied_at_the_highest_rate_moves_together() -> None:
+    """When all segments are 5Mbps, all of them are the highest rate and move to 2Mbps."""
+    text = " ".join(load_principles().text.split())
+
+    assert "When every segment is already at the current highest rate" in text
+    assert "all of them are tied at the highest rate and move together to the next lower rung" in text
+    assert "never leave the target at the same rate" in text
+
+
 def test_the_example_is_a_format_not_a_value_source() -> None:
     """The model cited the format example's 2Mbps/00:00-07:00 as if they were values (case 31)."""
     text = load_principles().text
 
     assert "shows the format only" in text
     assert "Never reuse them" in text
+
+
+def test_examples_are_format_only_across_the_whole_instruction() -> None:
+    """The reply-channel example also leaked its 5Mbps into the repeated R3 answer."""
+    text = " ".join(load_principles().text.split())
+
+    assert "Every example in this document or in the reply-channel instructions shows the format only" in text
+    assert "its numbers, rates and windows are not values" in text
 
 
 def test_a_missing_rate_offers_the_top_ladder_rung() -> None:

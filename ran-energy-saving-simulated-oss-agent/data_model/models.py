@@ -84,24 +84,40 @@ _ACTION_ONLY_FIELDS: Final[tuple[str, ...]] = (
     "feasibility_summary",
 )
 
+#: Decision fields that belong only to a ``counter``. An ``accept`` carrying one of them states two
+#: actions at once: the model agreed with the server while also proposing a counter plan.
+_COUNTER_ONLY_FIELDS: Final[tuple[str, ...]] = (
+    "counter_proposal",
+    "counter_params",
+)
+
 
 def decision_consistency_problem(decision: NegotiationDecision) -> str | None:
     """Return why one decision contradicts itself, or ``None`` when it is consistent.
 
     The model can finish a turn with ``action=reject`` while its other fields state the accepted
-    plan (the reported live run). Downstream code must not guess which field the model meant: the
-    caller retries once and then fails instead of silently accepting or rejecting.
+    plan (the reported live run), or with ``action=accept`` while it also carries counter fields.
+    Downstream code must not guess which field the model meant: the caller retries once and then
+    fails instead of silently accepting or rejecting.
     """
-    if decision.action not in ("reject", "abort"):
+    if decision.action in ("reject", "abort"):
+        carried = [
+            name
+            for name in _ACTION_ONLY_FIELDS
+            if _decision_field_has_value(getattr(decision, name, None))
+        ]
+        if carried:
+            return f"{decision.action} also carries {', '.join(carried)}"
         return None
-    carried = [
-        name
-        for name in _ACTION_ONLY_FIELDS
-        if _decision_field_has_value(getattr(decision, name, None))
-    ]
-    if not carried:
-        return None
-    return f"{decision.action} also carries {', '.join(carried)}"
+    if decision.action == "accept":
+        carried = [
+            name
+            for name in _COUNTER_ONLY_FIELDS
+            if _decision_field_has_value(getattr(decision, name, None))
+        ]
+        if carried:
+            return f"accept also carries {', '.join(carried)}"
+    return None
 
 
 def _decision_field_has_value(value: object) -> bool:

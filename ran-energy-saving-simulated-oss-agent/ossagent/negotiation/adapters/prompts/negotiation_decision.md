@@ -51,3 +51,9 @@ concession step, or says you are not rejecting, must not accompany `action="reje
 feasibility answer on A2A-T puts the agreed text in `feasibility_summary`; standard A2A renders
 the values from `filled_params` (a counter carries its own sentence). A target answer uses
 `confirmed_intent`.
+
+Before returning a feasibility answer to a repeated objection, compare the new target with the
+previous answer of this negotiation: while a lower ladder rung above the hard floor remains, the
+new target's highest rate must be strictly lower than the previous answer's highest rate. If it is
+equal, do not return it; take the next lower rung instead. Never restate the rejected target,
+even in a different sentence or under `action="accept"`.

@@ -415,6 +415,26 @@ def test_the_pure_reply_example_asks_for_the_changed_site() -> None:
     assert "listing every segment of the revised target" in pure
 
 
+def test_the_pure_reply_example_carries_no_concrete_rate() -> None:
+    """The R3 counter_proposal copied the literal 5Mbps example instead of taking a step."""
+    pure = build_decision_instruction("OUTPUT CONTRACT", protocol=PROTOCOL_PURE)
+
+    assert "Lower the guaranteed throughput target to 5Mbps during the outage." not in pure
+    assert "Lower the guaranteed throughput target to NMbps during the outage." in pure
+    assert "never copy the placeholder `NMbps`" in pure
+    assert "never collapse a multi-segment target into the single-rate sentence" in pure
+    assert "do not answer with accept and the previous target" in pure
+
+
+def test_the_instruction_checks_a_repeated_feasibility_answer() -> None:
+    """A repeated feasibility objection must not restate the target the server just rejected."""
+    instruction = " ".join(DECISION_INSTRUCTION.split())
+
+    assert "compare the new target with the previous answer" in instruction
+    assert "strictly lower than the previous answer's highest rate" in instruction
+    assert "Never restate the rejected target" in instruction
+
+
 def test_the_instruction_requires_the_action_and_rationale_to_agree() -> None:
     """The model wrote 'rather than reject' in its rationale and still returned reject."""
     from ossagent.negotiation.adapters.model import DECISION_INSTRUCTION
@@ -777,6 +797,53 @@ async def test_an_inconsistent_decision_that_stays_inconsistent_fails() -> None:
 
     with pytest.raises(DecisionProviderError, match="self-contradictory"):
         await provider.respond(_view("feasibility"), _session())
+
+
+async def test_an_accept_carrying_counter_fields_is_retried_once() -> None:
+    """The model mixed accept with counter_proposal; one corrective turn must pick one action."""
+    mixed = json.dumps(
+        {
+            "action": "accept",
+            "rationale": "The server rejected 5Mbps; lower it to 2Mbps.",
+            "counter_proposal": "Lower the guaranteed throughput target to 5Mbps during the outage.",
+            "filled_params": {
+                "guaranteedThroughputTarget": "{08:00-12:00,5Mbps},{12:00-18:00,5Mbps}"
+            },
+        }
+    )
+    consistent = json.dumps(
+        {
+            "action": "counter",
+            "rationale": "The server rejected 5Mbps; lower both segments to 2Mbps.",
+            "counter_proposal": (
+                "Set the guaranteed throughput targets: "
+                "08:00-12:00→2Mbps,12:00-18:00→2Mbps."
+            ),
+            "counter_params": {
+                "guaranteedThroughputTarget": "{08:00-12:00,2Mbps},{12:00-18:00,2Mbps}"
+            },
+        }
+    )
+    provider = AdkDecisionProvider(
+        agent_factory=build_decision_model,
+        model=_scripted_model(mixed, consistent),
+        protocol=PROTOCOL_PURE,
+    )
+    recorder = _PromptRecordingRunner(provider.runner)
+    provider._runner = cast(Any, recorder)
+
+    decision = await provider.respond(
+        _view(
+            "feasibility",
+            content="Not feasible, please provide a feasible guaranteed throughput target.",
+        ),
+        _session(3),
+    )
+
+    assert decision.action == "counter"
+    assert len(recorder.prompts) == 2
+    assert "self-contradictory" in recorder.prompts[1]
+    assert "action=counter" in recorder.prompts[1]
 
 
 async def test_the_consistency_retry_prompt_names_the_a2a_t_accept_action() -> None:
