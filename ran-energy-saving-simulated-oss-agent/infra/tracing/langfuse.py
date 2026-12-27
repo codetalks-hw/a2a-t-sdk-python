@@ -1692,6 +1692,23 @@ def _observation_payload(
     )
 
 
+def _llm_call_metadata(detail: Mapping[str, object]) -> dict[str, object]:
+    """Return the non-content call settings and raw response markers of one LLM span."""
+    fields: dict[str, object] = {}
+    request = detail.get("request")
+    if isinstance(request, Mapping):
+        effort = request.get("reasoningEffort")
+        if effort is not None:
+            fields["reasoningEffort"] = effort
+    response = detail.get("response")
+    if isinstance(response, Mapping):
+        for key in ("finishReason", "responseId", "parseError"):
+            value = response.get(key)
+            if value is not None and value != "":
+                fields[key] = value
+    return fields
+
+
 def _observation_metadata(
     span: Mapping[str, object],
     detail: Mapping[str, object],
@@ -1706,6 +1723,8 @@ def _observation_metadata(
     internal producer shape, not a contract.
     """
     metadata: dict[str, object] = {}
+    if _as_str(span.get("kind")) == "llm":
+        metadata.update(_llm_call_metadata(detail))
     for key in _STRUCTURAL_FIELDS:
         value = span.get(key)
         if value is not None and value != "":

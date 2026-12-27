@@ -26,6 +26,7 @@ non-blank value. The SDK itself keeps the default unset, so the sample owns this
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 from collections.abc import Mapping
@@ -40,6 +41,8 @@ from infra.traced_llm import register_traced_providers, sdk_provider_name
 
 #: Prefix of the temporary SDK ``.env`` directories.
 DEFAULT_ENV_PREFIX: Final[str] = "a2at-ran-sdk-env-"
+
+_LOGGER = logging.getLogger("ran_energy_saving.sdk_env")
 
 #: SDK key selecting the per-call reasoning effort of the slot extraction call.
 SLOT_EXTRACTION_REASONING_EFFORT_KEY: Final[str] = "A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT"
@@ -148,8 +151,20 @@ def prepare_sdk_env(
             "A2AT_LLM_MAX_ATTEMPTS": str(config.llm_max_attempts),
         }
     )
-    if not values.get(SLOT_EXTRACTION_REASONING_EFFORT_KEY, "").strip():
-        values[SLOT_EXTRACTION_REASONING_EFFORT_KEY] = DEFAULT_SLOT_EXTRACTION_REASONING_EFFORT
+    configured_effort = values.get(SLOT_EXTRACTION_REASONING_EFFORT_KEY, "").strip()
+    if configured_effort:
+        effort, effort_source = configured_effort, "configured"
+    else:
+        effort, effort_source = DEFAULT_SLOT_EXTRACTION_REASONING_EFFORT, "default"
+    values[SLOT_EXTRACTION_REASONING_EFFORT_KEY] = effort
+    # The field evidence must say which reasoning budget the slot extraction really ran with;
+    # otherwise a model miss cannot be distinguished from an accidentally disabled reasoner.
+    _LOGGER.info(
+        "sdk env: %s=%s (%s)",
+        SLOT_EXTRACTION_REASONING_EFFORT_KEY,
+        effort,
+        effort_source,
+    )
     # Deterministic packaged baseline: the SDK bundle is the only prompt source. Do not inherit a
     # stale local_file/root from the source .env or the shell.
     values["A2AT_PROMPT_SOURCE_TYPE"] = "packaged"

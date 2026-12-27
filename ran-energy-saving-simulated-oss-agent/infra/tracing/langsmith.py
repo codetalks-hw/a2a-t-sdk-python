@@ -59,6 +59,7 @@ from infra.tracing.langfuse import (
     _final_payload,
     _iso_to_ns,
     _json_value,
+    _llm_call_metadata,
     _now_ns,
     _observation_name,
     _observation_payload,
@@ -1026,6 +1027,8 @@ class LangSmithSpanExporter:
         capture_content: bool,
     ) -> dict[str, object]:
         metadata: dict[str, object] = {}
+        if _as_str(span.get("kind")) == "llm":
+            metadata.update(_llm_call_metadata(detail))
         for key in _STRUCTURAL_FIELDS:
             value = span.get(key)
             if value is not None and value != "":

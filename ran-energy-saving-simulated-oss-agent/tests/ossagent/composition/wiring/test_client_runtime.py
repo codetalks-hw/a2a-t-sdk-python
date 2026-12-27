@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
@@ -208,6 +209,35 @@ def test_sdk_env_lets_a_shell_slot_extraction_reasoning_effort_override_the_sour
     values = _sdk_env_values(offline_config, source)
 
     assert values["A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT"] == "minimal"
+
+
+def test_sdk_env_logs_the_effective_slot_extraction_reasoning_effort(
+    offline_config: SampleConfig,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    source = tmp_path / ".env"
+    source.write_text("A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT=low\n", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO, logger="ran_energy_saving.sdk_env"):
+        values = _sdk_env_values(offline_config, source)
+
+    assert values["A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT"] == "low"
+    assert "A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT=low" in caplog.text
+    assert "configured" in caplog.text
+
+
+def test_sdk_env_logs_the_default_slot_extraction_reasoning_effort(
+    offline_config: SampleConfig,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="ran_energy_saving.sdk_env"):
+        values = _sdk_env_values(offline_config, tmp_path / "missing.env")
+
+    assert values["A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT"] == "none"
+    assert "A2AT_LLM_SLOT_EXTRACTION_REASONING_EFFORT=none" in caplog.text
+    assert "default" in caplog.text
 
 
 async def test_runtime_http_client_uses_the_configured_http_budget(

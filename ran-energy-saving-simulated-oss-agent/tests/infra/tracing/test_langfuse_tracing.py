@@ -218,6 +218,36 @@ def test_llm_span_becomes_a_generation_with_usage(offline_config: SampleConfig) 
     assert generation.parent is not None
 
 
+def test_generation_metadata_keeps_call_settings_and_raw_response_markers(
+    offline_config: SampleConfig,
+) -> None:
+    exporter, runtime = _exporter(offline_config)
+    span = _llm_span()
+    span["detail"] = {
+        "request": {
+            "messages": [{"role": "user", "content": "propose"}],
+            "reasoningEffort": "none",
+        },
+        "response": {
+            "rawContent": '{"slots":{"task_object":"A2ATestRegion"}}',
+            "parsed": {"slots": {"task_object": "A2ATestRegion"}},
+            "finishReason": "stop",
+            "responseId": "resp-1",
+            "parseError": "JSONDecodeError: bad input",
+        },
+    }
+
+    exporter(span)
+
+    attributes = _by_name(runtime)["LLM call · negotiation_propose_extraction"].attributes
+    assert attributes["langfuse.observation.metadata.reasoningEffort"] == "none"
+    assert attributes["langfuse.observation.metadata.finishReason"] == "stop"
+    assert attributes["langfuse.observation.metadata.responseId"] == "resp-1"
+    assert (
+        attributes["langfuse.observation.metadata.parseError"] == "JSONDecodeError: bad input"
+    )
+
+
 def test_a_generation_falls_back_to_detail_model_and_usage(
     offline_config: SampleConfig,
 ) -> None:

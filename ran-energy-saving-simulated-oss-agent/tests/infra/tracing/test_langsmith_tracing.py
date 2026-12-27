@@ -225,6 +225,34 @@ def test_llm_span_becomes_an_llm_run_with_usage(offline_config: SampleConfig) ->
     assert llm.parent is not None
 
 
+def test_llm_run_metadata_keeps_call_settings_and_raw_response_markers(
+    offline_config: SampleConfig,
+) -> None:
+    exporter, runtime = _exporter(offline_config)
+    span = _llm_span()
+    span["detail"] = {
+        "request": {
+            "messages": [{"role": "user", "content": "propose"}],
+            "reasoningEffort": "none",
+        },
+        "response": {
+            "rawContent": '{"slots":{"task_object":"A2ATestRegion"}}',
+            "parsed": {"slots": {"task_object": "A2ATestRegion"}},
+            "finishReason": "stop",
+            "responseId": "resp-1",
+            "parseError": "JSONDecodeError: bad input",
+        },
+    }
+
+    exporter(span)
+
+    attributes = _by_name(runtime)["LLM call · client_decision_agent"].attributes
+    assert attributes["langsmith.metadata.reasoningEffort"] == "none"
+    assert attributes["langsmith.metadata.finishReason"] == "stop"
+    assert attributes["langsmith.metadata.responseId"] == "resp-1"
+    assert attributes["langsmith.metadata.parseError"] == "JSONDecodeError: bad input"
+
+
 def test_observation_tree_has_root_and_phase_and_round_containers(
     offline_config: SampleConfig,
 ) -> None:
