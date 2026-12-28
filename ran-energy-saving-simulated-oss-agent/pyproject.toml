@@ -15,8 +15,8 @@ dependencies = [
     # override is documented in AGENTS.md.
     # Temporary: the slot extraction scheme A changes live on the codetalks-hw fork until
     # upstream PR #151 (project-openan/a2a-t-sdk-python#151) merges into dev. Pinned to the
-    # fix commit that restores required slot_errors after the case 37 interception miss.
-    "a2a-t-sdk @ git+https://github.com/codetalks-hw/a2a-t-sdk-python@b1e66aab4bfe7035a363c7c3ef1dbc2e81694843",
+    # commit that drops the x-a2at-derived deterministic slots while keeping the rest of scheme A.
+    "a2a-t-sdk @ git+https://github.com/codetalks-hw/a2a-t-sdk-python@1bf3e9ad823d0d6ae5516f26ab3f3416d056c09a",
     "a2a-sdk>=1.1.0,<2",
     "google-adk[a2a]>=2.12,<3",
     "litellm>=1.84,<2",
