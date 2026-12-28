@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -2382,3 +2383,114 @@ def test_the_question_turn_names_the_downstream() -> None:
     assert _question_turn(run) == (
         "The RAN side asked: Region not recognized. Please provide a valid region name."
     )
+
+
+class _BlockingExporter:
+    """Exporter whose finish() blocks until the test releases it (a rate-limited flush)."""
+
+    def __init__(self) -> None:
+        self.finish_started = threading.Event()
+        self.release_finish = threading.Event()
+        self.finish_completed = threading.Event()
+
+    def __call__(self, span: dict[str, object]) -> None:
+        del span
+
+    def finish(self, *, result: object | None = None, error: str | None = None) -> None:
+        del result, error
+        self.finish_started.set()
+        self.release_finish.wait(5.0)
+        self.finish_completed.set()
+
+    def snapshot(self, *, resolve_url: bool = False) -> dict[str, object]:
+        return {
+            "enabled": True,
+            "traceId": "trace-1",
+            "url": "https://langfuse.example/trace-1" if resolve_url else None,
+            "status": "exported" if self.finish_completed.is_set() else "exporting",
+            "warning": None,
+        }
+
+
+async def test_a_slow_exporter_flush_does_not_hold_up_the_run_or_its_release(
+    tmp_path: Path,
+    offline_config: SampleConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rate-limited flush must stay off the run lifecycle and its cancel/release path."""
+    exporter = _BlockingExporter()
+    monkeypatch.setattr(
+        "ossagent.run.manager.create_trace_exporter",
+        lambda config, metadata, **_: exporter,
+    )
+    wait = asyncio.Event()
+    manager, _store, runtimes = _manager(tmp_path, offline_config, wait=wait)
+    run = await manager.start("information", "auto", "sse", user_request="slow")
+    while not runtimes or not runtimes[0].entered.is_set():
+        await asyncio.sleep(0.01)
+
+    try:
+        released = await asyncio.wait_for(
+            manager.release(run.run_id, reason="The tester ended observation."),
+            timeout=2.5,
+        )
+        assert released is True
+        assert run.status == "finished"
+        assert any(message.get("type") == "finished" for message in run.messages)
+        assert exporter.finish_started.is_set()
+        assert not exporter.finish_completed.is_set()
+    finally:
+        exporter.release_finish.set()
+
+    for _ in range(300):
+        if exporter.finish_completed.is_set() and run.langfuse.get("status") == "exported":
+            break
+        await asyncio.sleep(0.01)
+    assert exporter.finish_completed.is_set()
+    assert run.langfuse.get("status") == "exported"
+
+
+async def test_a_stuck_run_does_not_make_cancel_wait_for_the_exporter(
+    tmp_path: Path,
+    offline_config: SampleConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the run task misses the unwind budget, cancel still must not flush inline."""
+    monkeypatch.setattr("ossagent.run.manager.CANCEL_UNWIND_TIMEOUT_SECONDS", 0.1)
+    exporter = _BlockingExporter()
+    monkeypatch.setattr(
+        "ossagent.run.manager.create_trace_exporter",
+        lambda config, metadata, **_: exporter,
+    )
+    wait = asyncio.Event()
+    manager, _store, runtimes = _manager(tmp_path, offline_config, wait=wait)
+    run = await manager.start("information", "auto", "sse", user_request="slow")
+    while not runtimes or not runtimes[0].entered.is_set():
+        await asyncio.sleep(0.01)
+
+    gate = asyncio.Event()
+    close_entered = asyncio.Event()
+
+    async def slow_close() -> None:
+        close_entered.set()
+        await gate.wait()
+
+    runtimes[0].aclose = slow_close  # type: ignore[method-assign]
+
+    try:
+        canceled = await asyncio.wait_for(manager.cancel(run.run_id), timeout=2.0)
+        assert canceled is True
+        assert close_entered.is_set()
+        for _ in range(100):
+            if exporter.finish_started.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert exporter.finish_started.is_set()
+        assert not exporter.finish_completed.is_set()
+    finally:
+        gate.set()
+        exporter.release_finish.set()
+
+    assert run.task is not None
+    done, _ = await asyncio.wait({run.task}, timeout=2.5)
+    assert done

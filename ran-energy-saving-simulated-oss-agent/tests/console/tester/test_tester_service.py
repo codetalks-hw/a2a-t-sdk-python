@@ -4830,3 +4830,81 @@ async def test_a_run_without_langfuse_credentials_is_not_prefetched(
 
     assert calls == []
     assert manager._trace_prefetch_tasks == set()
+
+
+class _SlowReleaseRuns(_FakeRuns):
+    """RunManager double whose release waits until the test lets it finish."""
+
+    def __init__(self) -> None:
+        super().__init__(_working)
+        self.release_started = asyncio.Event()
+        self.release_gate = asyncio.Event()
+        self.release_completed = asyncio.Event()
+
+    async def release(self, run_id: str, *, reason: str) -> bool:
+        self.release_started.set()
+        await self.release_gate.wait()
+        completed = await super().release(run_id, reason=reason)
+        self.release_completed.set()
+        return completed
+
+
+async def test_an_item_is_persisted_terminal_before_its_release_waits(tmp_path: Path) -> None:
+    """A slow remote release must not leave the completed row reading ``running`` on disk."""
+    runs = _SlowReleaseRuns()
+    manager = _manager(tmp_path, runs)
+    created = manager.create(
+        case_ids=[1],
+        protocols=[PROTOCOL_A2A_T],
+        stop_after="working",
+        timeout_seconds=1,
+    )
+    batch_id = str(created["batchId"])
+    await manager.start(batch_id)
+    await asyncio.wait_for(runs.release_started.wait(), timeout=5.0)
+    try:
+        assert manager._history_dir is not None
+        snapshot = manager.get(batch_id)
+        assert snapshot is not None
+        assert snapshot["items"][0]["status"] != CASE_RUNNING
+        persisted = json.loads(
+            (manager._history_dir / f"{batch_id}.json").read_text(encoding="utf-8")
+        )
+        assert persisted["items"][0]["status"] != CASE_RUNNING
+        assert not runs.release_completed.is_set()
+    finally:
+        runs.release_gate.set()
+
+    finished = await _wait_status(manager, batch_id, "finished")
+    assert finished["items"][0]["status"] == CASE_PASSED
+    assert runs.release_completed.is_set()
+
+
+async def test_cancelling_a_batch_during_release_still_finishes_the_release(
+    tmp_path: Path,
+) -> None:
+    """Cancelling the item must not abort its shielded remote release halfway."""
+    runs = _SlowReleaseRuns()
+    manager = _manager(tmp_path, runs)
+    created = manager.create(
+        case_ids=[1],
+        protocols=[PROTOCOL_A2A_T],
+        stop_after="working",
+        timeout_seconds=1,
+    )
+    batch_id = str(created["batchId"])
+    await manager.start(batch_id)
+    await asyncio.wait_for(runs.release_started.wait(), timeout=5.0)
+
+    assert await asyncio.wait_for(manager.cancel(batch_id), timeout=2.0) is True
+    cancelled = await _wait_status(manager, batch_id, "cancelled")
+    assert cancelled["items"][0]["status"] == CASE_CANCELLED
+    assert not runs.release_completed.is_set()
+
+    runs.release_gate.set()
+    await asyncio.wait_for(runs.release_completed.wait(), timeout=2.0)
+    for _ in range(200):
+        if not manager._release_tasks:
+            break
+        await asyncio.sleep(0.01)
+    assert not manager._release_tasks

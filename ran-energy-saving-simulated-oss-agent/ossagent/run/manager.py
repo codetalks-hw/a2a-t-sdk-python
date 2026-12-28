@@ -117,6 +117,11 @@ REMOTE_CANCEL_TIMEOUT_SECONDS: Final[float] = 5.0
 #: How long a cancel request waits for the run task to unwind.
 CANCEL_UNWIND_TIMEOUT_SECONDS: Final[float] = 5.0
 
+#: How long a finished or cancelled run waits for its trace exporter to flush before the flush
+#: continues in the background. Observability is best effort and must not stall the run
+#: lifecycle, its cancel path or the tester's next item (LangSmith 429 incident).
+EXPORTER_FINISH_WAIT_SECONDS: Final[float] = 1.0
+
 #: Cancellation reasons recorded in the transcript.
 CANCELED_BY_OPERATOR: Final[str] = "The run was cancelled by the operator."
 CANCELED_BY_SHUTDOWN: Final[str] = "The run was cancelled because the process is shutting down."
@@ -527,9 +532,10 @@ class RunManager:
         self._last_session_sweep = 0.0
         self._metric_tasks: set[asyncio.Task[None]] = set()
         self._langfuse_tasks: set[asyncio.Task[None]] = set()
-        #: Shutdown must not cancel these: a cancelled run detaches its shielded flush, and the
-        #: queued spans are only sent once that task completes.
-        self._langfuse_finish_tasks: set[asyncio.Task[None]] = set()
+        #: Background exporter flushes keyed by run id. Shutdown must not cancel these: a
+        #: cancelled run detaches its flush, and the queued spans are only sent once that task
+        #: completes.
+        self._langfuse_finish_tasks: dict[str, asyncio.Task[None]] = {}
 
     @property
     def store(self) -> ClientStore | None:
@@ -604,15 +610,10 @@ class RunManager:
             run.run_id,
             CANCEL_UNWIND_TIMEOUT_SECONDS,
         )
-        # The run task never reached its ``finally``: flush its exporter here so the spans already
-        # queued in the OTel processor are not lost with the process.
-        exporter = run.langfuse_exporter
-        if exporter is not None:
-            with suppress(Exception):
-                await asyncio.to_thread(exporter.finish, result=run.result, error=run.error)
-                # Publish the ingestion warning without resolving the URL (that lookup is best
-                # effort and must not delay a cancel).
-                run.langfuse = await asyncio.to_thread(exporter.snapshot)
+        # The run task never reached its ``finally`` (or is still flushing): flush its exporter
+        # from a tracked background task so the spans already queued are not lost, without
+        # blocking the cancel caller on an HTTP flush.
+        self._schedule_exporter_finish(run)
 
     def _task_handover_candidates(self, task_id: str) -> list[RunState]:
         """Return the live runs a Modify of ``task_id`` supersedes.
@@ -1391,6 +1392,58 @@ class RunManager:
         run.langfuse = snapshot
         run.broadcast({"type": "langfuse", "runId": run.run_id, "langfuse": snapshot})
 
+    def _schedule_exporter_finish(self, run: RunState) -> asyncio.Task[None] | None:
+        """Flush and snapshot one run's trace exporter in the background, once per run.
+
+        ``exporter.finish`` flushes over HTTP with retries; a rate-limited backend can hold it
+        for many seconds. Running it in its own tracked task keeps that wait off the run task's
+        ``finally`` and off the cancel/release path, while shutdown still gives it a bounded
+        chance to send the queued spans.
+        """
+        exporter = run.langfuse_exporter
+        if exporter is None:
+            return None
+        existing = self._langfuse_finish_tasks.get(run.run_id)
+        if existing is not None and not existing.done():
+            return existing
+        try:
+            task = asyncio.create_task(
+                self._finish_exporter(run, exporter), name=f"langfuse-finish-{run.run_id}"
+            )
+        except RuntimeError:
+            # The event loop is already closing (a synchronous test helper or shutdown).
+            return None
+        self._langfuse_finish_tasks[run.run_id] = task
+
+        def _done(finished: asyncio.Task[None]) -> None:
+            if self._langfuse_finish_tasks.get(run.run_id) is finished:
+                self._langfuse_finish_tasks.pop(run.run_id, None)
+            _consume_task_error(finished)
+
+        task.add_done_callback(_done)
+        return task
+
+    async def _finish_exporter(self, run: RunState, exporter: Any) -> None:
+        """Flush one run's exporter and publish its final snapshot; never raises."""
+        try:
+            await asyncio.to_thread(exporter.finish, result=run.result, error=run.error)
+        except Exception as exc:  # noqa: BLE001 - observability must never break the run
+            _LOGGER.warning(
+                "Langfuse flush failed for run %s: %s: %s",
+                run.run_id,
+                type(exc).__name__,
+                exc,
+            )
+        try:
+            run.langfuse = await asyncio.to_thread(exporter.snapshot, resolve_url=True)
+        except Exception as exc:  # noqa: BLE001 - observability must never break the run
+            _LOGGER.warning(
+                "Langfuse snapshot failed for run %s: %s: %s",
+                run.run_id,
+                type(exc).__name__,
+                exc,
+            )
+
     def _schedule_metrics(self, run: RunState) -> None:
         """Aggregate and persist one finished run's metrics after the trace flush window."""
         try:
@@ -1958,31 +2011,15 @@ class RunManager:
             await run.drain_persistence()
             await self._finalize_persistence(run)
             self._active_by_conversation.pop(run.conversation_id or "", None)
-            exporter = run.langfuse_exporter
-            if exporter is not None:
+            finish_task = self._schedule_exporter_finish(run)
+            if finish_task is not None:
+                # ``finish`` flushes over HTTP and resolves the trace URL; wait briefly for the
+                # fast path, then let a slow or rate-limited backend finish off the run path.
                 with suppress(asyncio.CancelledError, Exception):
-                    # ``finish`` flushes over HTTP and resolves the trace URL; keep both off the
-                    # event loop so a slow Langfuse endpoint cannot delay the terminal frame.
-                    # Shield it: a second cancellation must not skip the flush, which is the only
-                    # thing that sends the spans still queued in the OTel processor.
-                    finish_task = asyncio.create_task(
-                        asyncio.to_thread(
-                            exporter.finish, result=run.result, error=run.error
-                        ),
-                        name=f"langfuse-finish-{run.run_id}",
+                    await asyncio.wait_for(
+                        asyncio.shield(finish_task),
+                        timeout=EXPORTER_FINISH_WAIT_SECONDS,
                     )
-                    self._langfuse_finish_tasks.add(finish_task)
-                    finish_task.add_done_callback(self._langfuse_finish_tasks.discard)
-                    finish_task.add_done_callback(_consume_task_error)
-                    try:
-                        await asyncio.shield(finish_task)
-                    except asyncio.CancelledError:
-                        _LOGGER.warning(
-                            "run %s was cancelled while flushing Langfuse; the shielded flush keeps running",
-                            run.run_id,
-                        )
-                with suppress(asyncio.CancelledError, Exception):
-                    run.langfuse = await asyncio.to_thread(exporter.snapshot, resolve_url=True)
             run.emit_finished()
 
     async def _watch_long_task(self, run: RunState, result: ClientFlowResult) -> ClientFlowResult:
@@ -2383,7 +2420,7 @@ class RunManager:
             # cancelling the only task that can send them.
             with suppress(asyncio.CancelledError, Exception):
                 _, pending = await asyncio.wait(
-                    tuple(self._langfuse_finish_tasks), timeout=10.0
+                    tuple(self._langfuse_finish_tasks.values()), timeout=10.0
                 )
                 if pending:
                     _LOGGER.warning(

@@ -427,3 +427,46 @@ def test_finish_writes_the_run_result_on_the_attempt_root(offline_config: Sample
         "taskId": "task-1",
         "report": {"ok": True},
     }
+
+
+def test_the_otlp_exporter_caps_rate_limit_retries(tmp_path) -> None:
+    """A 429 must not keep one export thread (and every queued run flush) busy for minutes."""
+    from infra.tracing.langsmith import _retrying_otlp_exporter
+
+    env = tmp_path / ".env"
+    env.write_text("LANGSMITH_API_KEY=lsv2-test\n", encoding="utf-8")
+    config = load_config(env_path=env)
+
+    exporter = _retrying_otlp_exporter(config)
+
+    assert exporter is not None
+    inner = exporter._inner  # type: ignore[attr-defined]
+    client = getattr(inner, "_client", None)
+    if client is not None:
+        session = client._transport._session  # type: ignore[attr-defined]
+    else:
+        session = inner._session  # type: ignore[attr-defined]
+    retry = session.get_adapter(langsmith_otlp_endpoint(config)).max_retries
+    assert retry.total <= 2
+    assert retry.retry_after_max <= 2
+    assert retry.backoff_max <= 2.0
+    assert 429 in retry.status_forcelist
+
+
+def test_the_exporter_flush_keeps_the_full_request_timeout_budget(tmp_path) -> None:
+    """finish() keeps the 30s budget so a slow server still receives the queued spans."""
+    from infra.tracing.langsmith import _LangSmithClient
+
+    env = tmp_path / ".env"
+    env.write_text("LANGSMITH_API_KEY=lsv2-test\n", encoding="utf-8")
+    config = load_config(env_path=env)
+    seen: list[int] = []
+
+    class _Provider:
+        def force_flush(self, timeout_millis: int) -> bool:
+            seen.append(timeout_millis)
+            return True
+
+    _LangSmithClient(config, _Provider()).flush()
+
+    assert seen == [30000]

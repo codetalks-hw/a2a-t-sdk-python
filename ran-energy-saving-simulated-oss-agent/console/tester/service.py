@@ -128,6 +128,9 @@ class EvalBatchManager:
         self._trace_config = trace_config
         self._trace_prefetch_tasks: set[asyncio.Task[None]] = set()
         self._trace_prefetch_slots = asyncio.Semaphore(constants.TRACE_PREFETCH_WORKERS)
+        #: Detached remote-release tasks keyed by item identity, so a cancel during the release
+        #: wait cannot abort it halfway and a later call reuses it instead of releasing twice.
+        self._release_tasks: dict[int, asyncio.Task[None]] = {}
         self._ems = ems
         self._language = language
         #: Messages of new batches (the process language). Existing batches render through the
@@ -1252,6 +1255,7 @@ class EvalBatchManager:
             # The cancel arrived while the run was being created; stop it before observing it,
             # otherwise its Task would keep running and the item would wait for the full timeout.
             await self._runs.cancel(run.run_id)
+        completed = False
         try:
             await self._wait_for_stage(
                 run,
@@ -1262,6 +1266,7 @@ class EvalBatchManager:
                 timeout_seconds=resolved_timeout,
                 working_timeout_seconds=self._resolved_working_timeout(batch),
             )
+            completed = True
         finally:
             # The run's own pre-send gate is the interception segment of a blocked case. Read it
             # before the evidence collection so the export names the case the run actually
@@ -1294,6 +1299,16 @@ class EvalBatchManager:
                 # The decision-quality appendix reads the run evidence; it must never change the
                 # item's acceptance status, so it is recorded after every other verdict.
                 self._record_client_quality(item, case, run)
+            if (
+                completed
+                and not item.cancel_requested
+                and not batch.cancel_requested
+                and item.status == constants.CASE_RUNNING
+            ):
+                # Persist the judged row before the slow release (remote cancel + run unwind):
+                # a restart during that wait must not leave the row reading ``running`` on disk.
+                item.status = self._item_status(item, messages)
+                self._persist(batch)
             # The evidence is collected; release the remote Task unless this batch keeps Tasks for
             # long-task verification. ``accepted``/``working`` end the observation window, and the
             # tester — unlike the presentation page — never reattaches to that run, so leaving the
@@ -1431,6 +1446,11 @@ class EvalBatchManager:
             await self._runs.cancel(run.run_id)
         try:
             await self._wait_for_scratch_stage(batch, item, run, messages)
+            if not item.cancel_requested and not batch.cancel_requested:
+                # Persist the terminal row before the slow release (remote cancel + run unwind):
+                # a restart during that wait must not leave the row reading ``running`` on disk.
+                item.status = self._item_status(item, messages)
+                self._persist(batch)
         finally:
             await self._collect_metrics(item, run, messages=messages)
             if not batch.keep_tasks:
@@ -1520,7 +1540,39 @@ class EvalBatchManager:
         labelled as an operator cancel. A Modify item's baseline run is released too: it is
         normally already stopped by the Task handover, in which case release is a no-op. Unknown
         or finished runs are ignored, so the shutdown sweep can call this for every item.
+
+        The release runs in its own task and is shielded from the caller's cancellation: a
+        cancel that lands while the release waits for the remote cancel or the run unwind must
+        not abort it halfway and leak the remote Task. The item task may unwind while the
+        release finishes in the background.
         """
+        key = id(item)
+        task = self._release_tasks.get(key)
+        if task is None or task.done():
+            task = asyncio.create_task(
+                self._release_item_runs_now(item, run, reason=reason),
+                name=f"tester-release-{item.run_id or item.case_id}",
+            )
+            self._release_tasks[key] = task
+
+            def _done(finished: asyncio.Task[None], key: int = key) -> None:
+                if self._release_tasks.get(key) is finished:
+                    self._release_tasks.pop(key, None)
+                if not finished.cancelled():
+                    # Consume a late exception so a detached release does not log "never retrieved".
+                    finished.exception()
+
+            task.add_done_callback(_done)
+        await asyncio.shield(task)
+
+    async def _release_item_runs_now(
+        self,
+        item: models.CaseItem,
+        run: RunState | None,
+        *,
+        reason: str,
+    ) -> None:
+        """Perform the release of one item's runs (run by :meth:`_release_item_runs`)."""
         if run is not None and run.status == "running":
             await self._runs.release(run.run_id, reason=reason)
             await self._wait_for_run(run, constants._CANCEL_GRACE_SECONDS)

@@ -94,7 +94,14 @@ GEN_AI_USAGE_TOTAL_TOKENS_ATTRIBUTE: Final[str] = "gen_ai.usage.total_tokens"
 GEN_AI_USAGE_CACHE_READ_INPUT_TOKENS_ATTRIBUTE: Final[str] = "gen_ai.usage.cache_read.input_tokens"
 
 #: OTLP request timeout and the batch processor's export budget (mirrors the Langfuse exporter).
+#: The explicit flush keeps this full 30s budget: a slow ingestion endpoint still receives the
+#: queued spans, and the flush runs in a background task off the run lifecycle.
 _OTLP_TIMEOUT_SECONDS: Final[float] = 30.0
+#: Bounded 429 retry policy: a long retry storm on the shared export thread queued every run's
+#: flush and made cancel/release wait tens of seconds (LangSmith 429 incident).
+_RETRY_TOTAL: Final[int] = 2
+_RETRY_AFTER_MAX_SECONDS: Final[int] = 2
+_RETRY_BACKOFF_MAX_SECONDS: Final[float] = 1.0
 #: Batch schedule delay: the exporter also flushes explicitly at run end.
 _BATCH_SCHEDULE_DELAY_MILLIS: Final[int] = 1000
 #: Maximum accepted audit entries of a long-lived UI process.
@@ -451,14 +458,16 @@ def _retrying_otlp_exporter(config: SampleConfig) -> Any | None:
     headers = langsmith_otlp_headers(config)
     endpoint = langsmith_otlp_endpoint(config)
     retry = Retry(
-        total=4,
-        connect=2,
-        read=2,
-        status=4,
-        backoff_factor=0.5,
+        total=_RETRY_TOTAL,
+        connect=1,
+        read=1,
+        status=_RETRY_TOTAL,
+        backoff_factor=0.25,
+        backoff_max=_RETRY_BACKOFF_MAX_SECONDS,
         status_forcelist=(429, 500, 502, 503, 504),
         allowed_methods=frozenset({"POST"}),
         respect_retry_after_header=True,
+        retry_after_max=_RETRY_AFTER_MAX_SECONDS,
         raise_on_status=False,
     )
     session = _capturing_session(retry)
