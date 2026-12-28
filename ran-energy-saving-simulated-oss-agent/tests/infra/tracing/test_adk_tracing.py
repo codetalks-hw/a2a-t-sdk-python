@@ -258,7 +258,7 @@ def test_response_schema_class_is_rendered_as_its_json_schema() -> None:
     schema = serialize_llm_request(request)["responseSchema"]
 
     assert isinstance(schema, dict)
-    assert schema["title"] == "NegotiationDecision"
+    assert schema["title"] == NegotiationDecision.__name__
     assert "action" in schema["properties"]
     assert "<class" not in json.dumps(schema)
 
