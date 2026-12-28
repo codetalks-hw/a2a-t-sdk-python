@@ -1627,3 +1627,177 @@ async def test_a_model_exception_fails_the_decision() -> None:
 
     with pytest.raises(RuntimeError, match="provider exploded"):
         await provider.respond(_view(), _session())
+
+
+async def test_an_accept_with_filled_params_and_a_counter_sentence_is_repaired_on_a_pure_information_question() -> None:
+    """Yellow-zone case 90: correct filled_params plus a redundant counter_proposal must not fail."""
+    qa_output = json.dumps(
+        {
+            "action": "accept",
+            "rationale": "The case-level client conditions state the region is A2ATestRegion3.",
+            "filled_params": {"region": "A2ATestRegion3"},
+            "confirmed_intent": "Create an energy saving task for A2ATestRegion3.",
+            "feasibility_summary": "The applicable region is A2ATestRegion3.",
+            "counter_proposal": "The energy-saving region is A2ATestRegion3.",
+            "counter_params": {},
+        }
+    )
+    provider = AdkDecisionProvider(
+        agent_factory=build_decision_model,
+        model=_scripted_model(qa_output),
+        protocol=PROTOCOL_PURE,
+    )
+    recorder = _PromptRecordingRunner(provider.runner)
+    provider._runner = cast(Any, recorder)
+
+    decision = await provider.respond(
+        _view(
+            KIND_UNTAGGED,
+            content="Multiple regions were found in the request; please specify one region.",
+        ),
+        _session(2),
+    )
+
+    assert decision.action == "accept"
+    assert decision.filled_params == {"region": "A2ATestRegion3"}
+    assert decision.counter_proposal is None
+    assert decision.counter_params is None
+    assert len(recorder.prompts) == 1
+
+
+async def test_an_a2at_accept_carrying_counter_fields_is_repaired() -> None:
+    """A2A-T has no counter action; an accept with hallucinated counter fields keeps its values."""
+    mixed = json.dumps(
+        {
+            "action": "accept",
+            "rationale": "The region is A2ATestRegion.",
+            "filled_params": {"region": "A2ATestRegion"},
+            "counter_proposal": "The region is A2ATestRegion.",
+            "counter_params": {"region": "A2ATestRegion"},
+        }
+    )
+    provider = AdkDecisionProvider(
+        agent_factory=build_decision_model,
+        model=_scripted_model(mixed),
+    )
+    recorder = _PromptRecordingRunner(provider.runner)
+    provider._runner = cast(Any, recorder)
+
+    decision = await provider.respond(_view("information"), _session(1))
+
+    assert decision.action == "accept"
+    assert decision.filled_params == {"region": "A2ATestRegion"}
+    assert decision.counter_proposal is None
+    assert decision.counter_params is None
+    assert len(recorder.prompts) == 1
+
+
+async def test_conflicting_counter_params_are_not_silently_repaired() -> None:
+    """Two different values for one field are a real contradiction; the retry must decide."""
+    mixed = json.dumps(
+        {
+            "action": "accept",
+            "rationale": "The region is A2ATestRegion.",
+            "filled_params": {"region": "A2ATestRegion"},
+            "counter_params": {"region": "A2ATestRegion2"},
+        }
+    )
+    fixed = json.dumps(
+        {
+            "action": "accept",
+            "rationale": "The region is A2ATestRegion.",
+            "filled_params": {"region": "A2ATestRegion"},
+        }
+    )
+    provider = AdkDecisionProvider(
+        agent_factory=build_decision_model,
+        model=_scripted_model(mixed, fixed),
+        protocol=PROTOCOL_PURE,
+    )
+    recorder = _PromptRecordingRunner(provider.runner)
+    provider._runner = cast(Any, recorder)
+
+    decision = await provider.respond(
+        _view(KIND_UNTAGGED, content="Please provide the region."),
+        _session(1),
+    )
+
+    assert decision.filled_params == {"region": "A2ATestRegion"}
+    assert len(recorder.prompts) == 2
+    assert "self-contradictory" in recorder.prompts[1]
+
+
+async def test_a_pure_prose_accept_without_filled_params_becomes_a_counter() -> None:
+    """On standard A2A a prose-only accept with counter_proposal is a counter reply."""
+    mixed = json.dumps(
+        {
+            "action": "accept",
+            "rationale": "The region is A2ATestRegion1.",
+            "counter_proposal": "The region is A2ATestRegion1.",
+        }
+    )
+    provider = AdkDecisionProvider(
+        agent_factory=build_decision_model,
+        model=_scripted_model(mixed),
+        protocol=PROTOCOL_PURE,
+    )
+    recorder = _PromptRecordingRunner(provider.runner)
+    provider._runner = cast(Any, recorder)
+
+    decision = await provider.respond(
+        _view(KIND_UNTAGGED, content="Please provide the region."),
+        _session(1),
+    )
+
+    assert decision.action == "counter"
+    assert decision.counter_proposal == "The region is A2ATestRegion1."
+    assert decision.filled_params is None
+    assert len(recorder.prompts) == 1
+
+
+async def test_the_a2at_accept_counter_retry_prompt_only_drops_the_counter_fields() -> None:
+    """On A2A-T the corrective turn names one fix: keep accept+filled_params, omit counter."""
+    mixed = json.dumps(
+        {
+            "action": "accept",
+            "rationale": "The server proposed a feasible target.",
+            "filled_params": {"guaranteedThroughputTarget": "{08:00-18:00,2Mbps}"},
+            "counter_proposal": "Set the target to 2Mbps.",
+        }
+    )
+    fixed = json.dumps(
+        {
+            "action": "accept",
+            "rationale": "The server proposed a feasible target.",
+            "filled_params": {"guaranteedThroughputTarget": "{08:00-18:00,2Mbps}"},
+        }
+    )
+    provider = AdkDecisionProvider(
+        agent_factory=build_decision_model,
+        model=_scripted_model(mixed, fixed),
+    )
+    recorder = _PromptRecordingRunner(provider.runner)
+    provider._runner = cast(Any, recorder)
+
+    decision = await provider.respond(
+        _view("feasibility", content="The server proposed a feasible alternative."),
+        _session(2),
+    )
+
+    assert decision.action == "accept"
+    assert len(recorder.prompts) == 2
+    retry_prompt = recorder.prompts[1]
+    assert "self-contradictory" in retry_prompt
+    assert "action=accept" in retry_prompt
+    assert "omit counter_proposal" in retry_prompt
+    assert "action=counter" not in retry_prompt
+
+
+def test_the_standard_a2a_instruction_separates_accept_and_counter_fields() -> None:
+    """The reply grammar must not invite accept + counter fields (case 90 contradiction)."""
+    pure = build_decision_instruction("OUTPUT CONTRACT", protocol=PROTOCOL_PURE)
+    instruction = " ".join(DECISION_INSTRUCTION.split())
+
+    assert "(or counter_params)" not in pure
+    assert "never put counter_proposal or counter_params on" in pure
+    assert '`action="accept"` must not carry `counter_proposal` or `counter_params`' in instruction

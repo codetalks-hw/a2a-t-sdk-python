@@ -27,10 +27,15 @@ from data_model.models import (
     NegotiationProposeView,
     decision_consistency_problem,
 )
-from data_model.run_constants import PROTOCOL_A2A_T
+from data_model.run_constants import PROTOCOL_A2A_T, PROTOCOL_PURE
 from infra.tracing.trace import trace_scope
 
-from ossagent.negotiation.domain.manual_answer import asks_for_confirmation
+from ossagent.negotiation.domain.manual_answer import (
+    asks_for_confirmation,
+    is_concession_question,
+    is_target_correction_question,
+    missing_item_labels,
+)
 from ossagent.negotiation.domain.policy import ClientPolicy
 from ossagent.negotiation.adapters.prompts import (
     _STRING_DECISION_FIELDS,
@@ -342,6 +347,7 @@ class AdkDecisionProvider:
         if decision is None:
             _log_unparseable_decision("planned-step retry", final_event, parsed.problem)
             return None
+        decision = self._repair_decision(decision, propose, session)
         if decision_consistency_problem(decision) is not None:
             _LOGGER.warning("planned-step retry stayed self-contradictory")
             return None
@@ -391,6 +397,8 @@ class AdkDecisionProvider:
 
         parsed = _decision_from_event(final_event)
         decision = parsed.decision
+        if decision is not None:
+            decision = self._repair_decision(decision, propose, session)
         problem = (
             decision_consistency_problem(decision) if decision is not None else None
         )
@@ -401,7 +409,7 @@ class AdkDecisionProvider:
             retry_prompt = _decision_retry_prompt(parsed.problem)
         else:
             _LOGGER.warning("decision model returned a self-contradictory decision: %s", problem)
-            retry_prompt = decision_consistency_prompt(self._protocol)
+            retry_prompt = decision_consistency_prompt(self._protocol, problem)
 
         # One corrective turn in the same ADK session is much cheaper than failing the run: a live
         # gateway may drop ``response_format``, and a model can slip between action and fields after
@@ -411,6 +419,8 @@ class AdkDecisionProvider:
         if retry_event is not None:
             retried_parsed = _decision_from_event(retry_event)
             retried = retried_parsed.decision
+            if retried is not None:
+                retried = self._repair_decision(retried, propose, session)
             retried_problem = (
                 decision_consistency_problem(retried) if retried is not None else None
             )
@@ -482,12 +492,16 @@ class AdkDecisionProvider:
                 return None
             parsed = _decision_from_event(final_event)
             decision = parsed.decision
+            if decision is not None:
+                decision = self._repair_decision(decision, propose, session)
             if decision is None:
                 retry_event = await self._run_turn(
                     session_id, _decision_retry_prompt(parsed.problem)
                 )
                 if retry_event is not None:
                     decision = _decision_from_event(retry_event).decision
+                    if decision is not None:
+                        decision = self._repair_decision(decision, propose, session)
         except DecisionProviderError as exc:
             # Structuring a manual answer is a best-effort preview; the engineer's own text is
             # still submitted. A model error must not turn the preview into a failed request.
@@ -541,6 +555,25 @@ class AdkDecisionProvider:
         """Return the ADK session id of one negotiation session of this run."""
         return f"{decision_session_prefix(self._session_scope)}{negotiation_id}"
 
+    def _repair_decision(
+        self,
+        decision: NegotiationDecision,
+        propose: NegotiationProposeView,
+        session: NegotiationContext,
+    ) -> NegotiationDecision:
+        """Repair a redundant counter field on an information-question accept; log the repair."""
+        repaired, note = _repair_information_decision(
+            decision, propose, self._protocol
+        )
+        if note:
+            _LOGGER.info(
+                "decision repaired for kind=%s round=%s: %s",
+                propose.kind,
+                session.round,
+                note,
+            )
+        return repaired
+
     def _fallback_or_raise(self, message: str) -> NegotiationDecision:
         """Return the configured fallback decision or raise a provider error."""
         if self._fallback is not None:
@@ -593,6 +626,88 @@ def _event_text(event: AdkEvent) -> str:
     return " ".join(
         part.text for part in content.parts or () if part.text and not part.thought
     ).strip()
+
+
+def _decision_carries_value(value: object) -> bool:
+    """Return whether one optional decision field carries anything meaningful."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (dict, list, tuple, set)):
+        return bool(value)
+    return True
+
+
+def _is_information_question(propose: NegotiationProposeView, protocol: str) -> bool:
+    """Return whether one proposal asks for missing information rather than a plan change.
+
+    A2A-T names the kind explicitly. Standard A2A has no negotiation-type extension, so the
+    client reads the prose with the same predicates the pure flow uses: anything that is not a
+    concession or target-correction question asks for information.
+    """
+    if propose.kind == "information":
+        return True
+    parameters = propose.parameters if isinstance(propose.parameters, Mapping) else {}
+    forwarded = parameters.get("forwardedKind")
+    if isinstance(forwarded, str) and forwarded.strip().lower() == "information":
+        return True
+    if propose.options is not None and propose.options.options:
+        return True
+    if missing_item_labels(propose.content):
+        return True
+    if protocol != PROTOCOL_PURE:
+        return False
+    return not is_concession_question(propose.content) and not is_target_correction_question(
+        propose.content
+    )
+
+
+def _repair_information_decision(
+    decision: NegotiationDecision,
+    propose: NegotiationProposeView,
+    protocol: str,
+) -> tuple[NegotiationDecision, str]:
+    """Drop counter fields redundantly carried by an accept on an information question.
+
+    A live model can fill ``filled_params`` correctly and also restate the same answer in
+    ``counter_proposal`` (yellow-zone case 90). On an information question that is not a second
+    intent: the accept already carries the supplied value. Removing the redundant counter fields
+    deterministically avoids failing the run on a field slip. A real conflict between
+    ``filled_params`` and ``counter_params`` (two different values for one field) is left to the
+    consistency retry, which must decide the action.
+    """
+    if decision.action != "accept" or not _is_information_question(propose, protocol):
+        return decision, ""
+    counter_params = (
+        decision.counter_params if isinstance(decision.counter_params, Mapping) else {}
+    )
+    if not _decision_carries_value(decision.counter_proposal) and not counter_params:
+        return decision, ""
+    filled = decision.filled_params if isinstance(decision.filled_params, Mapping) else {}
+    if filled:
+        merged = dict(filled)
+        for name, value in counter_params.items():
+            if name in merged and merged[name] != value:
+                return decision, ""
+            merged.setdefault(name, value)
+        repaired = decision.model_copy(
+            update={
+                "filled_params": merged,
+                "counter_proposal": None,
+                "counter_params": None,
+            }
+        )
+        return repaired, "dropped counter fields from an accept with filled_params"
+    if protocol == PROTOCOL_PURE:
+        # A prose-only accept with counter fields is the model's counter sentence; standard A2A
+        # renders ``counter_proposal`` for a counter and has no separate accept-without-values
+        # reply in this shape.
+        repaired = decision.model_copy(
+            update={"action": "counter", "counter_params": counter_params or None}
+        )
+        return repaired, "changed an accept without filled_params to counter"
+    return decision, ""
 
 
 def _validated_manual_decision(

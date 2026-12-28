@@ -40,6 +40,8 @@ strings. Never put an object in a string field: `confirmed_intent` is the agreed
 copy of `filled_params`. Include only the fields that apply to the action; **omit** the others.
 `action="reject"` and `action="abort"` carry only `rationale`: never put `filled_params`,
 `counter_proposal`, `counter_params`, `confirmed_intent` or `feasibility_summary` on a refusal.
+`action="accept"` must not carry `counter_proposal` or `counter_params`; those two fields
+belong only to `action="counter"`. Never mix the fields of two actions in one decision.
 Supplying or correcting a parameter is never a rejection: on A2A-T use `action="accept"` with
 `filled_params`; on standard A2A use `action="counter"` with `counter_params`/`counter_proposal`
 (or `accept` for missing information).

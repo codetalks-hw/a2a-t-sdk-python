@@ -46,30 +46,61 @@ def _decision_retry_prompt(problem: str = "") -> str:
 #: a filled plan). The model must choose one action; the provider never guesses which field it meant.
 _A2A_T_CONSISTENCY_PROMPT: Final[str] = (
     "Your previous decision is self-contradictory: its action contradicts the plan fields it "
-    "carries (reject or abort with agreed-plan fields, or accept with counter_proposal or "
-    "counter_params). Return one consistent NegotiationDecision JSON "
-    "object and nothing else. On this A2A-T reply channel there is no counter action: to accept "
-    "or correct a parameter, use action=accept and keep filled_params (plus confirmed_intent or "
-    "feasibility_summary when the negotiation asks for one); to refuse, use action=reject with "
-    "only rationale and omit every plan field. Supplying or correcting a parameter is never a "
-    "rejection."
+    "carries (reject or abort with agreed-plan fields). Return one consistent NegotiationDecision "
+    "JSON object and nothing else. On this A2A-T reply channel there is no counter action: to "
+    "accept or correct a parameter, use action=accept and keep filled_params (plus "
+    "confirmed_intent or feasibility_summary when the negotiation asks for one); to refuse, use "
+    "action=reject with only rationale and omit every plan field. Supplying or correcting a "
+    "parameter is never a rejection."
 )
 
 #: Standard A2A has a free-text channel: a corrected value is a counter, missing information an
 #: accept.
 _A2A_CONSISTENCY_PROMPT: Final[str] = (
     "Your previous decision is self-contradictory: its action contradicts the plan fields it "
-    "carries (reject or abort with agreed-plan fields, or accept with counter_proposal or "
-    "counter_params). Return one consistent NegotiationDecision JSON "
-    "object and nothing else. On this standard A2A reply channel, correct a value with "
+    "carries (reject or abort with agreed-plan fields). Return one consistent NegotiationDecision "
+    "JSON object and nothing else. On this standard A2A reply channel, correct a value with "
     "action=counter plus counter_proposal and counter_params, or supply missing information with "
     "action=accept plus filled_params; to refuse, use action=reject with only rationale and omit "
     "every plan field. A parameter correction is never a rejection."
 )
 
+#: Corrective turn for ``action=accept`` carrying counter fields on A2A-T, which has no counter
+#: channel: the only fix is deleting the counter fields and keeping the accept.
+_A2A_T_ACCEPT_COUNTER_PROMPT: Final[str] = (
+    "Your previous decision is self-contradictory: action=accept also carries counter fields "
+    "(counter_proposal or counter_params), which do not exist on the A2A-T reply channel. "
+    "Return one consistent NegotiationDecision JSON object and nothing else: keep action=accept "
+    "with filled_params (plus confirmed_intent or feasibility_summary when the negotiation asks "
+    "for one) and omit counter_proposal and counter_params."
+)
 
-def decision_consistency_prompt(protocol: str = PROTOCOL_A2A_T) -> str:
-    """Build the consistency retry turn for the reply channel this run actually uses."""
+#: Corrective turn for ``action=accept`` carrying counter fields on standard A2A: the two actions
+#: are mutually exclusive, so the model must keep exactly one shape.
+_A2A_ACCEPT_COUNTER_PROMPT: Final[str] = (
+    "Your previous decision is self-contradictory: action=accept also carries counter fields "
+    "(counter_proposal or counter_params). Return one consistent NegotiationDecision JSON object "
+    "and nothing else; never mix accept with counter fields. If you mean to agree with the "
+    "current proposal or supply missing information, keep action=accept with filled_params only "
+    "and omit counter_proposal and counter_params. If you mean to send a changed plan or a prose "
+    "answer, return action=counter with counter_proposal (and counter_params for structured "
+    "values) and omit filled_params."
+)
+
+
+def decision_consistency_prompt(
+    protocol: str = PROTOCOL_A2A_T, problem: str = ""
+) -> str:
+    """Build the consistency retry turn for the reply channel this run actually uses.
+
+    ``problem`` comes from :func:`data_model.models.decision_consistency_problem`. An
+    ``accept`` carrying counter fields gets a targeted instruction instead of the generic
+    grammar reminder that listed both actions side by side (yellow-zone case 90).
+    """
+    if problem.strip().lower().startswith("accept also carries"):
+        if protocol == PROTOCOL_PURE:
+            return _A2A_ACCEPT_COUNTER_PROMPT
+        return _A2A_T_ACCEPT_COUNTER_PROMPT
     if protocol == PROTOCOL_PURE:
         return _A2A_CONSISTENCY_PROMPT
     return _A2A_T_CONSISTENCY_PROMPT
@@ -155,9 +186,11 @@ _A2A_REPLY_BLOCK: Final[str] = (
     "  `Set the guaranteed throughput targets: HH:MM-HH:MM→NMbps,HH:MM-HH:MM→NMbps.`,\n"
     "  listing every segment of the revised target (an unchanged segment keeps its rate);\n"
     "  never collapse a multi-segment target into the single-rate sentence above.\n"
-    "- On an information question, put every supplied value in filled_params (or counter_params)\n"
-    "  under the exact Task-T parameter name. A counter_proposal with no structured value cannot\n"
-    "  be sent, and the client decision basis (client conditions) is a valid source for the value.\n"
+    "- On an information question, put every supplied value in filled_params under the exact\n"
+    "  Task-T parameter name; the client decision basis (client conditions) is a valid source for\n"
+    "  the value. Answer with action=accept and filled_params alone, or answer in prose with\n"
+    "  action=counter and counter_proposal; never put counter_proposal or counter_params on\n"
+    "  action=accept.\n"
     "- action=accept is a plain agreement to the server's current proposal, or supplies missing\n"
     "  information in filled_params; it is not a way to restate a plan the server has just\n"
     "  rejected. Supplied information goes in filled_params and is rendered as sentences.\n"
