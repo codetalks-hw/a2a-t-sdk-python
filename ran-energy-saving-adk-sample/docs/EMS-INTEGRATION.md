@@ -69,7 +69,7 @@ not reuse a process started with another configuration.
 
 ```dotenv
 A2AT_SAMPLE_EMS_A2A_BASE=https://<ems-host>:31127/a2a/json
-A2AT_SAMPLE_EMS_TOKEN_URL=https://<ems-host>:27417/rest/plat/smapp/v1/sessions
+A2AT_SAMPLE_EMS_TOKEN_URL=https://<ems-host>:27417/rest/plat/smapp/v1/oauth/token
 A2AT_SAMPLE_EMS_TOKEN_USER=<northbound-user>
 A2AT_SAMPLE_EMS_TOKEN_VALUE=<password>
 A2AT_SAMPLE_EMS_VERIFY_TLS=false
@@ -284,7 +284,7 @@ explicit cancel or an operator stop ends the run.
 
 ```dotenv
 A2AT_SAMPLE_EMS_A2A_BASE=https://<ems-host>:31127/a2a/json
-A2AT_SAMPLE_EMS_TOKEN_URL=https://<ems-host>:27417/rest/plat/smapp/v1/sessions
+A2AT_SAMPLE_EMS_TOKEN_URL=https://<ems-host>:27417/rest/plat/smapp/v1/oauth/token
 A2AT_SAMPLE_EMS_TOKEN_USER=<user>
 A2AT_SAMPLE_EMS_TOKEN_VALUE=<password>
 A2AT_SAMPLE_EMS_VERIFY_TLS=false

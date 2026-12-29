@@ -108,7 +108,7 @@ _LOGGER = logging.getLogger("ran_energy_saving.server_app")
 
 #: Vendor-style session endpoint the EMS client PUTs its credentials to. The endpoint is public:
 #: the client has no bearer token until it has fetched one from here.
-EMS_SESSION_PATH: Final[str] = "/rest/plat/smapp/v1/sessions"
+EMS_SESSION_PATH: Final[str] = "/rest/plat/smapp/v1/oauth/token"
 
 #: Lifetime the mock session endpoint advertises, in seconds.
 EMS_SESSION_EXPIRES_SECONDS: Final[int] = 1800

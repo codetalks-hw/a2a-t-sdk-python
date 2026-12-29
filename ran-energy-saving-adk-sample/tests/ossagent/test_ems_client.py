@@ -39,7 +39,7 @@ from shared.trace_propagation import (
     set_vendor_span_starter,
 )
 
-TOKEN_URL = "https://ems.example:27417/rest/plat/smapp/v1/sessions"
+TOKEN_URL = "https://ems.example:27417/rest/plat/smapp/v1/oauth/token"
 A2A_BASE = "https://ems.example:31127/a2a/json"
 TASK_T_URI = "https://projects.tmforum.org/a2aproject/telecommunication/extensions/Task-T/v1"
 
@@ -63,7 +63,7 @@ def _handler(*, frames: list[str], token_expires: int = 1800) -> httpx.MockTrans
     """Return a mock EMS endpoint answering the token, stream and task routes."""
 
     def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "PUT" and str(request.url).endswith("/sessions"):
+        if request.method == "PUT" and str(request.url).endswith("/oauth/token"):
             return httpx.Response(200, json={"accessSession": "token-1", "expires": token_expires})
         if request.method == "POST" and str(request.url).endswith("/message:stream"):
             return httpx.Response(
@@ -1896,7 +1896,7 @@ async def test_every_vendor_call_carries_the_run_trace_context() -> None:
         await client.aclose()
 
     assert set(seen) == {
-        "PUT /rest/plat/smapp/v1/sessions",
+        "PUT /rest/plat/smapp/v1/oauth/token",
         "POST /a2a/json/message:send",
         "GET /a2a/json/tasks",
         "GET /a2a/json/tasks/task-1",

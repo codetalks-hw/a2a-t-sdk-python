@@ -64,7 +64,7 @@ curl -sk '<A2AT_SAMPLE_EMS_A2A_BASE>/tasks' \
 
 ```dotenv
 A2AT_SAMPLE_EMS_A2A_BASE=https://<ems-host>:31127/a2a/json
-A2AT_SAMPLE_EMS_TOKEN_URL=https://<ems-host>:27417/rest/plat/smapp/v1/sessions
+A2AT_SAMPLE_EMS_TOKEN_URL=https://<ems-host>:27417/rest/plat/smapp/v1/oauth/token
 A2AT_SAMPLE_EMS_TOKEN_USER=<northbound-user>
 A2AT_SAMPLE_EMS_TOKEN_VALUE=<password>
 A2AT_SAMPLE_EMS_VERIFY_TLS=false
@@ -266,7 +266,7 @@ run 生命周期与 HTTP/SSE 观察窗口分离。长任务跟踪让 `Waiting`/`
 
 ```dotenv
 A2AT_SAMPLE_EMS_A2A_BASE=https://<ems-host>:31127/a2a/json
-A2AT_SAMPLE_EMS_TOKEN_URL=https://<ems-host>:27417/rest/plat/smapp/v1/sessions
+A2AT_SAMPLE_EMS_TOKEN_URL=https://<ems-host>:27417/rest/plat/smapp/v1/oauth/token
 A2AT_SAMPLE_EMS_TOKEN_USER=<user>
 A2AT_SAMPLE_EMS_TOKEN_VALUE=<password>
 A2AT_SAMPLE_EMS_VERIFY_TLS=false

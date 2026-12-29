@@ -476,7 +476,7 @@ async def test_a_direct_pure_auto_run_negotiates_with_the_decision_agent(
             offline_config,
             pure_hop="ems",
             ems_a2a_base="http://127.0.0.1:31127/a2a/json",
-            ems_token_url="http://127.0.0.1:31127/rest/plat/smapp/v1/sessions",
+            ems_token_url="http://127.0.0.1:31127/rest/plat/smapp/v1/oauth/token",
             ems_token_user="user",
             ems_token_value="secret",
         ),
@@ -722,7 +722,7 @@ async def test_a_direct_pure_modify_sends_the_vendor_task_ids(
         discovery=DISCOVERY_EMS,
         pure_hop="ems",
         ems_a2a_base="https://ems.example:31127/a2a/json",
-        ems_token_url="https://ems.example:27417/rest/plat/smapp/v1/sessions",
+        ems_token_url="https://ems.example:27417/rest/plat/smapp/v1/oauth/token",
         ems_token_user="northbound",
         ems_token_value="secret",
     )
@@ -872,7 +872,7 @@ async def test_ems_runtime_uses_the_raw_transport_and_skips_the_a2a_sdk_client(
         offline_config,
         discovery="ems",
         ems_a2a_base="https://ems.example:31127/a2a/json",
-        ems_token_url="https://ems.example:27417/rest/plat/smapp/v1/sessions",
+        ems_token_url="https://ems.example:27417/rest/plat/smapp/v1/oauth/token",
         ems_token_user="northbound",
         ems_token_value="secret",
     )
