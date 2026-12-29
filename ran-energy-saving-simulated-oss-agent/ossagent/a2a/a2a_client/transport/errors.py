@@ -16,7 +16,15 @@ class EmsConfigError(EmsError):
 
 
 class EmsAuthError(EmsError):
-    """Raised when the session token cannot be obtained."""
+    """Raised when the token endpoint rejects the credentials or returns no token."""
+
+
+class EmsTokenNetworkError(EmsError):
+    """Raised when fetching the session token fails at the network layer.
+
+    Kept separate from :class:`EmsAuthError` so the caller can tell a network outage (the EMS is
+    unreachable) from a credential problem (the EMS answered and refused the password).
+    """
 
 
 class EmsProtocolError(EmsError):
@@ -73,10 +81,27 @@ def _http_error_detail(exc: httpx.HTTPError) -> str:
 
     ``str(httpx.ReadTimeout())`` is empty, so the field UI showed a bare
     ``EMS A2A request failed:`` and the operator could not tell a timeout from a protocol error.
+    The underlying cause and the target URL are appended when present: a bare ``ConnectError``
+    does not tell a refused connection from a read failure, nor which endpoint was tried.
     """
     text = str(exc).strip()
     name = type(exc).__name__
-    return f"{name}: {text}" if text else name
+    detail = f"{name}: {text}" if text else name
+    cause = exc.__cause__ or exc.__context__
+    if cause is not None:
+        cause_text = str(cause).strip()
+        cause_name = type(cause).__name__
+        cause_detail = f"{cause_name}: {cause_text}" if cause_text else cause_name
+        if cause_detail not in detail:
+            detail = f"{detail} (cause: {cause_detail})"
+    try:
+        request = exc.request
+    except RuntimeError:
+        request = None
+    url = getattr(request, "url", None)
+    if url:
+        detail = f"{detail} [target: {url}]"
+    return detail
 
 
 class EmsTimeoutError(EmsError):

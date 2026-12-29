@@ -58,6 +58,7 @@ from ossagent.a2a.a2a_client.transport.errors import (
     EmsError,
     EmsNegotiationRequiredError,
     EmsProtocolError,
+    EmsTokenNetworkError,
     EmsTimeoutError,
     _http_error_detail,
     _sse_lock_note,
@@ -95,6 +96,7 @@ __all__ = [
     "EmsError",
     "EmsNegotiationRequiredError",
     "EmsProtocolError",
+    "EmsTokenNetworkError",
     "EmsSseTransport",
     "EmsTimeoutError",
     "EmsWebhookTransport",
@@ -105,6 +107,39 @@ __all__ = [
 _frame_to_event = _helpers._frame_to_event
 
 _LOGGER = logging.getLogger("ran_energy_saving.ems_client")
+
+#: Retryable network failures of a token request. Only connection and read failures are retried;
+#: authentication rejections (HTTP 401/403) and malformed answers are never retried because
+#: retrying a wrong password only risks locking the account.
+TOKEN_NETWORK_RETRY_EXCEPTIONS: tuple[type[httpx.HTTPError], ...] = (
+    httpx.ConnectError,
+    httpx.ReadError,
+    httpx.ConnectTimeout,
+)
+
+#: Number of retries after the first failed token request (limited exponential backoff).
+TOKEN_NETWORK_MAX_RETRIES: int = 2
+
+#: Delay before the first retry; doubled for every following retry.
+TOKEN_NETWORK_RETRY_BASE_DELAY_SECONDS: float = 0.5
+
+#: HTTP statuses that mean the token endpoint rejected the credentials rather than failed.
+_TOKEN_AUTH_REJECTION_STATUSES: frozenset[int] = frozenset({401, 403})
+
+
+def _is_token_auth_rejection(response: httpx.Response) -> bool:
+    """Return whether a token response means the credentials were refused.
+
+    The vendor sometimes answers a wrong password with HTTP 400 and an
+    ``exceptionId: user.login.user_or_value_invalid`` envelope instead of 401/403; that is still
+    an authentication failure, not a protocol error.
+    """
+    if response.status_code in _TOKEN_AUTH_REJECTION_STATUSES:
+        return True
+    if response.status_code == 200 or response.status_code >= 500:
+        return False
+    body = response.text.lower()
+    return "exceptionid" in body or "user.login" in body
 
 class EmsClient:
     """Session token, raw SSE stream, task polling and wire log of one vendor EMS."""
@@ -226,8 +261,13 @@ class EmsClient:
     async def token(self) -> str:
         """Return a valid session token, refreshing it before it expires.
 
+        A network failure (connect error, timeout, reset) is retried with a short backoff; a
+        credential rejection or a malformed answer is not.
+
         Raises:
             EmsAuthError: when the token endpoint rejects the credentials or returns no token.
+            EmsTokenNetworkError: when the token request still fails at the network layer.
+            EmsProtocolError: when the token endpoint answers with an unexpected HTTP status.
         """
         now = time.monotonic()
         if self._token and now < self._token_deadline:
@@ -241,18 +281,17 @@ class EmsClient:
                 "userName": self._config.token_user,
                 "value": self._config.token_value,
             }
-            try:
-                with vendor_request_span("EMS session token", attributes={"url": self._config.token_url}) as span:
-                    response = await self._http.put(
-                        self._config.token_url,
-                        json=payload,
-                        headers=self._traceparent_headers(span),
-                        timeout=self._config.request_timeout,
-                    )
-            except httpx.HTTPError as exc:
-                raise EmsAuthError(f"EMS token request failed: {_http_error_detail(exc)}") from exc
+            response = await self._request_token(payload)
+            if _is_token_auth_rejection(response):
+                raise EmsAuthError(
+                    f"EMS token endpoint rejected the credentials (HTTP {response.status_code}): "
+                    f"{_excerpt(response.text)}"
+                )
             if response.status_code != 200:
-                raise EmsAuthError(f"EMS token request returned HTTP {response.status_code}: {_excerpt(response.text)}")
+                raise EmsProtocolError(
+                    f"EMS token request returned HTTP {response.status_code}: {_excerpt(response.text)}",
+                    http_status=response.status_code,
+                )
             try:
                 data = response.json()
             except ValueError as exc:
@@ -272,6 +311,43 @@ class EmsClient:
                 detail={"expiresInSeconds": round(ttl)},
             )
             return self._token
+
+    async def _request_token(self, payload: Mapping[str, str]) -> httpx.Response:
+        """Send one token request, retrying connection/read failures with exponential backoff.
+
+        Raises:
+            EmsTokenNetworkError: when the request failed at the network layer.
+        """
+        attempts = TOKEN_NETWORK_MAX_RETRIES + 1
+        for attempt in range(1, attempts + 1):
+            try:
+                with vendor_request_span("EMS session token", attributes={"url": self._config.token_url}) as span:
+                    return await self._http.put(
+                        self._config.token_url,
+                        json=dict(payload),
+                        headers=self._traceparent_headers(span),
+                        timeout=self._config.request_timeout,
+                    )
+            except TOKEN_NETWORK_RETRY_EXCEPTIONS as exc:
+                if attempt >= attempts:
+                    raise EmsTokenNetworkError(
+                        f"EMS token request failed at the network layer after {attempts} attempts: "
+                        f"{_http_error_detail(exc)}"
+                    ) from exc
+                delay = TOKEN_NETWORK_RETRY_BASE_DELAY_SECONDS * (2 ** (attempt - 1))
+                _LOGGER.warning(
+                    "EMS token request failed at the network layer (attempt %d/%d): %s; retrying in %.1fs",
+                    attempt,
+                    attempts,
+                    _http_error_detail(exc),
+                    delay,
+                )
+                await asyncio.sleep(delay)
+            except httpx.HTTPError as exc:
+                raise EmsTokenNetworkError(
+                    f"EMS token request failed at the network layer: {_http_error_detail(exc)}"
+                ) from exc
+        raise AssertionError("unreachable: the retry loop always returns or raises")
 
     def _headers(
         self,

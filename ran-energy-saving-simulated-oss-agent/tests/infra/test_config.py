@@ -532,7 +532,7 @@ def test_ems_discovery_loads_the_vendor_connection_settings(tmp_path: Path) -> N
             [
                 "A2AT_SAMPLE_DISCOVERY=ems",
                 f"{EMS_A2A_BASE_ENV_KEY}=https://ems.example:31127/a2a/json/",
-                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/sessions",
+                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/oauth/token",
                 f"{EMS_TOKEN_USER_ENV_KEY}=northbound",
                 f"{EMS_TOKEN_VALUE_ENV_KEY}=secret",
                 f"{EMS_VERIFY_TLS_ENV_KEY}=true",
@@ -547,7 +547,7 @@ def test_ems_discovery_loads_the_vendor_connection_settings(tmp_path: Path) -> N
 
     assert config.discovery == "ems"
     assert config.ems_a2a_base == "https://ems.example:31127/a2a/json"
-    assert config.ems_token_url.endswith("/rest/plat/smapp/v1/sessions")
+    assert config.ems_token_url.endswith("/rest/plat/smapp/v1/oauth/token")
     assert config.ems_token_user == "northbound"
     assert config.ems_token_value == "secret"
     assert config.ems_verify_tls is True
@@ -563,7 +563,7 @@ def test_the_ems_send_timeout_defaults_to_300_and_can_be_overridden(tmp_path: Pa
             [
                 "A2AT_SAMPLE_DISCOVERY=ems",
                 f"{EMS_A2A_BASE_ENV_KEY}=https://ems.example:31127/a2a/json",
-                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/sessions",
+                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/oauth/token",
                 f"{EMS_TOKEN_USER_ENV_KEY}=northbound",
                 f"{EMS_TOKEN_VALUE_ENV_KEY}=secret",
             ]
@@ -959,7 +959,7 @@ def test_pure_hop_direct_requires_a_local_discovery(tmp_path: Path) -> None:
                 "A2AT_SAMPLE_DISCOVERY=ems",
                 f"{PURE_HOP_ENV_KEY}={PURE_HOP_DIRECT}",
                 f"{EMS_A2A_BASE_ENV_KEY}=https://ems.example:31127/a2a/json",
-                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/sessions",
+                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/oauth/token",
                 f"{EMS_TOKEN_USER_ENV_KEY}=northbound",
                 f"{EMS_TOKEN_VALUE_ENV_KEY}=secret",
             ]
@@ -987,7 +987,7 @@ def test_pure_hop_ems_loads_with_the_ems_discovery(tmp_path: Path) -> None:
                 "A2AT_SAMPLE_DISCOVERY=ems",
                 f"{PURE_HOP_ENV_KEY}={PURE_HOP_EMS}",
                 f"{EMS_A2A_BASE_ENV_KEY}=https://ems.example:31127/a2a/json",
-                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/sessions",
+                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/oauth/token",
                 f"{EMS_TOKEN_USER_ENV_KEY}=northbound",
                 f"{EMS_TOKEN_VALUE_ENV_KEY}=secret",
             ]
@@ -1006,7 +1006,7 @@ def test_the_ems_discovery_defaults_to_the_direct_hop(tmp_path: Path) -> None:
             [
                 "A2AT_SAMPLE_DISCOVERY=ems",
                 f"{EMS_A2A_BASE_ENV_KEY}=https://ems.example:31127/a2a/json",
-                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/sessions",
+                f"{EMS_TOKEN_URL_ENV_KEY}=https://ems.example:27417/rest/plat/smapp/v1/oauth/token",
                 f"{EMS_TOKEN_USER_ENV_KEY}=northbound",
                 f"{EMS_TOKEN_VALUE_ENV_KEY}=secret",
             ]

@@ -20,16 +20,19 @@ from a2a_t.core.metadata import (
     TASK_T_EXTENSION_URI,
 )
 from ossagent.a2a.a2a_client.client import (
+    EmsAuthError,
     EmsClient,
     EmsConfig,
     EmsConfigError,
     EmsNegotiationRequiredError,
     EmsProtocolError,
     EmsSseTransport,
+    EmsTokenNetworkError,
     EmsWebhookTransport,
     _frame_to_event,
     _sse_lock_note,
 )
+import ossagent.a2a.a2a_client.client as ems_client_module
 from infra.config import SampleConfig
 from data_model.run_constants import PROTOCOL_A2A_T, PROTOCOL_PURE
 from infra.tracing.trace import trace_scope
@@ -39,7 +42,7 @@ from infra.tracing.propagation import (
     set_vendor_span_starter,
 )
 
-TOKEN_URL = "https://ems.example:27417/rest/plat/smapp/v1/sessions"
+TOKEN_URL = "https://ems.example:27417/rest/plat/smapp/v1/oauth/token"
 A2A_BASE = "https://ems.example:31127/a2a/json"
 TASK_T_URI = "https://projects.tmforum.org/a2aproject/telecommunication/extensions/Task-T/v1"
 
@@ -63,7 +66,7 @@ def _handler(*, frames: list[str], token_expires: int = 1800) -> httpx.MockTrans
     """Return a mock EMS endpoint answering the token, stream and task routes."""
 
     def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "PUT" and str(request.url).endswith("/sessions"):
+        if request.method == "PUT" and str(request.url).endswith("/oauth/token"):
             return httpx.Response(200, json={"accessSession": "token-1", "expires": token_expires})
         if request.method == "POST" and str(request.url).endswith("/message:stream"):
             return httpx.Response(
@@ -131,6 +134,96 @@ async def test_token_is_cached_and_refreshed_after_the_deadline() -> None:
     assert await client.token() == "token-1"
     client._token_deadline = 0.0
     assert await client.token() == "token-2"
+    await client.aclose()
+
+
+async def test_token_retries_connect_errors_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ems_client_module, "TOKEN_NETWORK_RETRY_BASE_DELAY_SECONDS", 0.0)
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json={"accessSession": "token-1", "expires": 1800})
+
+    client = _client(httpx.MockTransport(handle))
+
+    assert await client.token() == "token-1"
+    assert calls == 3
+    await client.aclose()
+
+
+async def test_token_network_failure_raises_network_error_after_limited_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ems_client_module, "TOKEN_NETWORK_RETRY_BASE_DELAY_SECONDS", 0.0)
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        raise httpx.ConnectTimeout("", request=request)
+
+    client = _client(httpx.MockTransport(handle))
+
+    with pytest.raises(EmsTokenNetworkError, match="after 3 attempts") as raised:
+        await client.token()
+    assert calls == 3
+    assert TOKEN_URL in str(raised.value)
+    await client.aclose()
+
+
+async def test_token_auth_rejection_is_not_retried() -> None:
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            401, json={"exceptionId": "user.login.user_or_value_invalid"}
+        )
+
+    client = _client(httpx.MockTransport(handle))
+
+    with pytest.raises(EmsAuthError, match="rejected the credentials") as raised:
+        await client.token()
+    assert calls == 1
+    assert not isinstance(raised.value, EmsTokenNetworkError)
+    await client.aclose()
+
+
+async def test_token_vendor_exception_envelope_counts_as_an_auth_failure() -> None:
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(400, json={"exceptionId": "user.login.user_or_value_invalid"})
+
+    client = _client(httpx.MockTransport(handle))
+
+    with pytest.raises(EmsAuthError, match="rejected the credentials"):
+        await client.token()
+    assert calls == 1
+    await client.aclose()
+
+
+async def test_token_non_retryable_http_error_is_a_network_error_without_retry() -> None:
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        raise httpx.ReadTimeout("", request=request)
+
+    client = _client(httpx.MockTransport(handle))
+
+    with pytest.raises(EmsTokenNetworkError, match="ReadTimeout") as raised:
+        await client.token()
+    assert calls == 1
+    assert TOKEN_URL in str(raised.value)
     await client.aclose()
 
 
@@ -1896,7 +1989,7 @@ async def test_every_vendor_call_carries_the_run_trace_context() -> None:
         await client.aclose()
 
     assert set(seen) == {
-        "PUT /rest/plat/smapp/v1/sessions",
+        "PUT /rest/plat/smapp/v1/oauth/token",
         "POST /a2a/json/message:send",
         "GET /a2a/json/tasks",
         "GET /a2a/json/tasks/task-1",
@@ -2239,6 +2332,23 @@ def test_a_timeout_error_is_self_describing() -> None:
         _http_error_detail(httpx.ConnectError("connection refused"))
         == "ConnectError: connection refused"
     )
+
+
+def test_an_http_error_detail_names_the_cause_and_the_target() -> None:
+    from ossagent.a2a.a2a_client.client import _http_error_detail
+
+    request = httpx.Request("PUT", TOKEN_URL)
+    try:
+        try:
+            raise OSError("connection refused")
+        except OSError as cause:
+            raise httpx.ConnectError("All connection attempts failed", request=request) from cause
+    except httpx.ConnectError as exc:
+        detail = _http_error_detail(exc)
+
+    assert "ConnectError: All connection attempts failed" in detail
+    assert "OSError: connection refused" in detail
+    assert f"[target: {TOKEN_URL}]" in detail
 
 
 def test_the_send_timeout_is_mapped_from_the_sample_config() -> None:
