@@ -15,8 +15,8 @@ dependencies = [
     # override is documented in AGENTS.md.
     # Temporary: the slot extraction scheme A changes live on the codetalks-hw fork until
     # upstream PR #151 (project-openan/a2a-t-sdk-python#151) merges into dev. Pinned to the
-    # commit that enforces canonical closed-set slot values with deterministic alias normalization.
-    "a2a-t-sdk @ git+https://github.com/codetalks-hw/a2a-t-sdk-python@2a579856ebf39ede6482b9cbe00a1e6b3903c4ca",
+    # commit that tightens the slot extraction schema (compact JSON, no legacy facts/message).
+    "a2a-t-sdk @ git+https://github.com/codetalks-hw/a2a-t-sdk-python@6e9b973675ba6f85c8b864e8a13d7a44c5a3d5e1",
     "a2a-sdk>=1.1.0,<2",
     "google-adk[a2a]>=2.12,<3",
     "litellm>=1.84,<2",
